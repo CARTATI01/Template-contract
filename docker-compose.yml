@@ -1,15 +1,54 @@
-# Base de données du socle. Les services se lancent avec Maven (voir README).
 services:
   postgres:
     image: postgres:16
     environment:
       POSTGRES_DB: bankati_users
-      POSTGRES_USER: ${DB_USERNAME:bankati}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD doit être défini dans .env}
+      POSTGRES_USER: ${DB_USERNAME:-bankati}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5434:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  discovery-service:
+    image: cartati/discovery-service:local
+    build:
+      context: ./discovery-service
+    ports:
+      - "127.0.0.1:8761:8761"
+
+  gateway-service:
+    image: cartati/gateway-service:local
+    build:
+      context: ./gateway-service
+    ports:
+      - "127.0.0.1:8085:8080"
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+    depends_on:
+      - discovery-service
+
+  user-service:
+    image: cartati/user-service:local
+    build:
+      context: ./user-service
+    environment:
+      EUREKA_URL: http://discovery-service:8761/eureka/
+      DB_URL: jdbc:postgresql://postgres:5432/bankati_users
+      DB_USERNAME: ${DB_USERNAME:-bankati}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis}
+      ADMIN_PHONE: ${ADMIN_PHONE:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      discovery-service:
+        condition: service_started
 
 volumes:
   postgres-data:
