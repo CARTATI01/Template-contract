@@ -33,6 +33,13 @@ jobs:
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           echo "IMAGE=ghcr.io/$OWNER/${{ inputs.service }}" >> "$GITHUB_ENV"
 
+      - name: Pull Java base image
+        run: |
+          mkdir -p "$RUNNER_TEMP/cartati-docker"
+          export DOCKER_CONFIG="$RUNNER_TEMP/cartati-docker"
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+          docker pull eclipse-temurin:21-jre
+
       - name: Build Docker image
         run: |
           docker build \
