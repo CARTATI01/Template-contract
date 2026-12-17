@@ -1,0 +1,1989 @@
+openapi: 3.0.3
+info:
+  title: CARTATI Switch - Contrats A, B et C - APIs externes (inter-équipes)
+  version: 0.2.1-draft
+  description: 'EXTRAIT : uniquement les APIs de communication entre équipes. Les APIs internes ont été retirées.
+
+
+    Consolidated discussion draft combining A v1.4.1-to-Switch operations, Switch-to-issuer calls, and internal HTTP APIs.
+    Modular contracts remain the sources of truth. Event-driven Routing-to-Compensation messages remain in AsyncAPI. Card
+    data uses client-encrypted JWE relayed unchanged to the issuer; OTP is exactly six digits. Capture lifecycle remains subject
+    to joint approval.'
+servers:
+- url: https://switch-api.cartati.example
+  description: Illustrative Switch gateway; per-path servers identify the actual target.
+tags:
+- name: Switch Integration
+  description: Opérations du Switch appelées par l'acquéreur A
+- name: Switch Callbacks
+  description: Notifications asynchrones émises par le Switch vers A
+- name: Paiements B-C
+  description: Autorisation, OTP, capture, reversal, remboursement et statut
+- name: Compensation
+  description: Transmission du fichier quotidien à l'émetteur
+paths:
+  /switch/v1/authorizations:
+    post:
+      tags:
+      - Switch Integration
+      operationId: requestSwitchAuthorization
+      summary: Recevoir une demande d'autorisation de l'acquéreur
+      description: 'Le Switch route la demande vers C et retourne une décision définitive
+
+        ou EN_ATTENTE. Un timeout d''appel émetteur déclenche un reversal
+
+        automatique côté Switch; A ne doit jamais transformer EN_ATTENTE en
+
+        AUTORISEE. Le transactionId fourni par A est conservé sans changement.
+
+
+        X-Correlation-ID est propagé dans les appels B-C, callbacks et logs,
+
+        mais les données carte sensibles ne doivent jamais être journalisées
+
+        ni ajoutées aux traces.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerIdempotencyKey'
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerSwitchAuthorizationRequest'
+            examples:
+              cardPayment:
+                summary: Paiement par carte de test uniquement
+                value:
+                  transactionId: TXN-2026-000001
+                  merchantId: MERCHANT-001
+                  terminalId: POS-001
+                  channel: POS_CARD
+                  amount: 15000
+                  currency: MAD
+                  instrument:
+                    type: CARD
+                    bin: '411111'
+                    last4: '1111'
+                    encryptionKeyId: ISSUER-KEY-2026-12
+                    encryptedCardData: eyJ...<FICTIONAL_TEST_JWE>...
+              walletPayment:
+                summary: Paiement par portefeuille de démonstration
+                value:
+                  transactionId: TXN-2026-000002
+                  merchantId: MERCHANT-001
+                  channel: QR_WALLET
+                  amount: 15000
+                  currency: MAD
+                  instrument:
+                    type: WALLET
+                    walletToken: wallet-token-example
+                    cryptogram: demo-cryptogram
+      responses:
+        '200':
+          description: Décision définitive, autorisée ou refusée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchAuthorizationResult'
+              examples:
+                approved:
+                  summary: Paiement autorisé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: AUTORISEE
+                    authorizationCode: AUTH-12345
+                    responseCode: '00'
+                    responseMessage: Approved
+                declined:
+                  summary: Paiement refusé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: REFUSEE
+                    declineCode: INSUFFICIENT_FUNDS
+                    responseCode: INSUFFICIENT_FUNDS
+                    responseMessage: Insufficient funds
+        '202':
+          description: Décision non définitive; A conserve le statut EN_ATTENTE
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchPendingResult'
+              example:
+                transactionId: TXN-2026-000003
+                status: EN_ATTENTE
+                otpRequired: false
+                message: Authorization result is not available yet
+        '400':
+          $ref: '#/components/responses/AcquirerBadRequest'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '409':
+          $ref: '#/components/responses/AcquirerConflict'
+        '503':
+          $ref: '#/components/responses/AcquirerServiceUnavailable'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /switch/v1/card-encryption-keys/current:
+    get:
+      tags:
+      - Switch Integration
+      operationId: getCardEncryptionKey
+      summary: Fournir la clé publique de chiffrement de l'émetteur
+      description: 'B expose la clé publique active de C (ou un cache signé/configuré de cette
+
+        clé) afin que le client chiffre localement avec JWE RSA-OAEP-256 + A256GCM.
+
+        B ne détient pas la clé privée et ne déchiffre jamais les données carte.
+
+        Distribution, rotation, révocation et disponibilité de la clé restent à
+
+        approuver par B et C.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      responses:
+        '200':
+          description: Clé publique courante de l'émetteur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerCardEncryptionKey'
+              example:
+                keyId: ISSUER-KEY-2026-12
+                algorithm: RSA-OAEP-256
+                encryption: A256GCM
+                publicKey:
+                  kty: RSA
+                  n: example-modulus
+                  e: AQAB
+                expiresAt: '2027-01-15T00:00:00Z'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '503':
+          $ref: '#/components/responses/AcquirerServiceUnavailable'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /switch/v1/transactions/{transactionId}:
+    get:
+      tags:
+      - Switch Integration
+      operationId: getSwitchTransactionStatus
+      summary: Consulter l'état d'une transaction dans le Switch
+      description: 'Permet à A de récupérer le dernier état connu lorsqu''une réponse est
+
+        incertaine. EN_ATTENTE doit rester EN_ATTENTE tant qu''aucune décision
+
+        définitive n''est connue.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerTransactionId'
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      responses:
+        '200':
+          description: État courant connu par le Switch
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchTransactionStatus'
+              example:
+                transactionId: TXN-2026-000001
+                status: AUTORISEE
+                authorizationCode: AUTH-12345
+                responseCode: '00'
+                updatedAt: '2026-12-15T10:30:00Z'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '404':
+          $ref: '#/components/responses/AcquirerNotFound'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /switch/v1/transactions/{transactionId}/otp:
+    post:
+      tags:
+      - Switch Integration
+      operationId: requestSwitchOtpValidation
+      summary: Relayer à C l'OTP saisi par le porteur
+      description: 'B transmet à C le code à six chiffres fourni par A. Ne jamais journaliser,
+
+        persister, tracer ni retourner la valeur OTP. C valide le challenge et
+
+        recontrôle les fonds/plafonds avant de finaliser l''autorisation.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerTransactionId'
+      - $ref: '#/components/parameters/AcquirerIdempotencyKey'
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerOtpRequest'
+      responses:
+        '200':
+          description: Décision définitive après validation OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchAuthorizationResult'
+        '202':
+          description: Validation encore en attente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchPendingResult'
+        '400':
+          $ref: '#/components/responses/AcquirerBadRequest'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '404':
+          $ref: '#/components/responses/AcquirerNotFound'
+        '409':
+          $ref: '#/components/responses/AcquirerConflict'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /switch/v1/transactions/{transactionId}/reversals:
+    post:
+      tags:
+      - Switch Integration
+      operationId: requestSwitchReversal
+      summary: Demander l'annulation d'une transaction éligible
+      description: 'Demande d''annulation initiée par A, distincte du reversal automatique
+
+        que B déclenche lors d''un timeout émetteur. B valide l''état de la
+
+        transaction avant de relayer l''annulation à C. operationId et
+
+        Idempotency-Key restent identiques lors d''une répétition; une même
+
+        opération ne doit jamais libérer/réserver les fonds plusieurs fois.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerTransactionId'
+      - $ref: '#/components/parameters/AcquirerIdempotencyKey'
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerSwitchReversalRequest'
+            example:
+              operationId: OP-CANCEL-001
+              reasonCode: MERCHANT_CANCELLATION
+              reason: Merchant requested cancellation
+      responses:
+        '200':
+          description: Résultat définitif du reversal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchOperationResult'
+              example:
+                transactionId: TXN-2026-000001
+                operationId: OP-CANCEL-001
+                status: SUCCESS
+                responseCode: '00'
+        '202':
+          description: Reversal en attente de résultat définitif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchPendingOperationResult'
+              example:
+                transactionId: TXN-2026-000001
+                operationId: OP-CANCEL-001
+                status: PENDING
+                responseMessage: Reversal result is not available yet
+        '400':
+          $ref: '#/components/responses/AcquirerBadRequest'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '404':
+          $ref: '#/components/responses/AcquirerNotFound'
+        '409':
+          $ref: '#/components/responses/AcquirerConflict'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /switch/v1/transactions/{transactionId}/refunds:
+    post:
+      tags:
+      - Switch Integration
+      operationId: requestSwitchRefund
+      summary: Demander le remboursement total ou partiel d'une transaction
+      description: 'Le remboursement est une opération distincte du reversal et intervient
+
+        après une transaction autorisée/capturée selon les règles convenues.
+
+        Le montant est en unités mineures. Le cumul ne peut pas dépasser le
+
+        montant remboursable restant. Le même operationId ne produit jamais
+
+        plusieurs crédits.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/AcquirerTransactionId'
+      - $ref: '#/components/parameters/AcquirerIdempotencyKey'
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerSwitchRefundRequest'
+            example:
+              operationId: OP-REFUND-001
+              amount: 5000
+              currency: MAD
+              reason: Partial product return
+      responses:
+        '200':
+          description: Résultat définitif du remboursement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchOperationResult'
+              example:
+                transactionId: TXN-2026-000001
+                operationId: OP-REFUND-001
+                status: SUCCESS
+                responseCode: '00'
+        '202':
+          description: Remboursement en attente de résultat définitif
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerSwitchPendingOperationResult'
+              example:
+                transactionId: TXN-2026-000001
+                operationId: OP-REFUND-001
+                status: PENDING
+                responseMessage: Refund result is not available yet
+        '400':
+          $ref: '#/components/responses/AcquirerBadRequest'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '404':
+          $ref: '#/components/responses/AcquirerNotFound'
+        '409':
+          $ref: '#/components/responses/AcquirerConflict'
+      security:
+      - AcquirerBearerAuth: []
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /api/v1/integrations/switch/callbacks:
+    post:
+      tags:
+      - Switch Callbacks
+      operationId: receiveSwitchCallback
+      summary: Notifier A d'un résultat asynchrone
+      description: 'Endpoint hébergé par le service Acquéreur de A. B l''appelle lorsqu''un
+
+        résultat définitif arrive après une réponse 202, ou lorsqu''un reversal,
+
+        remboursement ou capture approuvé passe à un état final.
+
+
+        A déduplique avec eventId, retrouve la transaction existante par
+
+        transactionId et vérifie la transition d''état; un callback ne crée
+
+        jamais de paiement. La même notification répétée doit être acquittée
+
+        sans appliquer l''opération financière une seconde fois.
+
+
+        A exige X-Switch-Signature et X-Switch-Timestamp. La canonicalisation,
+
+        la fenêtre anti-rejeu et la rotation du secret restent à convenir. Le
+
+        contrat A prévoit CAPTURE_RESULT, mais l''activation du cycle de capture
+
+        reste soumise à l''approbation A/B/C/instructeur.
+
+        '
+      servers:
+      - url: https://acquirer-api.cartati.example
+        description: Service Acquéreur A selon son OpenAPI; adresse d'intégration à confirmer
+      security:
+      - AcquirerSwitchHmac: []
+      parameters:
+      - $ref: '#/components/parameters/AcquirerCorrelationId'
+      - $ref: '#/components/parameters/AcquirerTraceparent'
+      - $ref: '#/components/parameters/AcquirerSwitchSignatureTimestamp'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AcquirerSwitchCallback'
+            examples:
+              lateAuthorization:
+                summary: Décision d'autorisation reçue après un 202
+                value:
+                  eventId: EVT-SWITCH-001
+                  eventType: AUTHORIZATION_RESULT
+                  transactionId: TXN-2026-000001
+                  occurredAt: '2026-12-15T10:30:00Z'
+                  authorization:
+                    status: AUTORISEE
+                    authorizationCode: AUTH-12345
+                    responseCode: '00'
+                    responseMessage: Approved
+              reversalResult:
+                summary: Résultat définitif d'un reversal
+                value:
+                  eventId: EVT-SWITCH-002
+                  eventType: REVERSAL_RESULT
+                  transactionId: TXN-2026-000001
+                  occurredAt: '2026-12-15T10:31:00Z'
+                  operation:
+                    operationId: OP-CANCEL-001
+                    status: SUCCESS
+                    responseCode: '00'
+              refundResult:
+                summary: Résultat définitif d'un remboursement
+                value:
+                  eventId: EVT-SWITCH-003
+                  eventType: REFUND_RESULT
+                  transactionId: TXN-2026-000001
+                  occurredAt: '2026-12-15T10:32:00Z'
+                  operation:
+                    operationId: OP-REFUND-001
+                    status: SUCCESS
+                    responseCode: '00'
+              captureResult:
+                summary: Résultat de capture, si le cycle est approuvé
+                value:
+                  eventId: EVT-SWITCH-004
+                  eventType: CAPTURE_RESULT
+                  transactionId: TXN-2026-000001
+                  occurredAt: '2026-12-15T10:33:00Z'
+                  capture:
+                    status: SUCCESS
+                    capturedAmount: 15000
+                    currency: MAD
+                    captureReference: CAP-000001
+      responses:
+        '200':
+          description: Callback traité ou déjà traité
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AcquirerCallbackAcknowledgement'
+              example:
+                eventId: EVT-SWITCH-001
+                received: true
+                processed: true
+                message: Callback successfully acknowledged
+        '400':
+          $ref: '#/components/responses/AcquirerBadRequest'
+        '401':
+          $ref: '#/components/responses/AcquirerUnauthorized'
+        '404':
+          $ref: '#/components/responses/AcquirerNotFound'
+        '409':
+          $ref: '#/components/responses/AcquirerConflict'
+        '500':
+          $ref: '#/components/responses/AcquirerInternalServerError'
+    servers:
+    - url: https://switch-api.cartati.example
+      description: URL illustrative proposée dans le contrat de l'équipe A; adresse d'intégration à confirmer
+  /api/card-encryption-keys/current:
+    get:
+      tags:
+      - Paiements B-C
+      operationId: getIssuerCardEncryptionKey
+      summary: Obtenir la clé publique JWK de l'émetteur
+      x-to-be-agreed: Nouvel endpoint inclus dans la copie C v0.2.0-draft; C doit approuver ce mécanisme ou fournir une alternative.
+      description: 'B récupère/cache la clé publique active de C puis l''expose à A via
+
+        GET /switch/v1/card-encryption-keys/current. C conserve exclusivement
+
+        la clé privée. La rotation, révocation, validité et disponibilité sont
+
+        à convenir avant intégration.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      responses:
+        '200':
+          description: Clé publique courante de C
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerCardEncryptionKey'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/authorizations:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: authorizePaymentAtIssuer
+      summary: Demander l'autorisation d'un paiement
+      description: 'B relaie le transactionId généré par A, sans le remplacer. Pour le même
+
+        transactionId et le même contenu, C doit renvoyer la même décision
+
+        initiale sans créer une seconde réservation. Une réponse métier refusée
+
+        est un HTTP 200 avec status REFUSEE.
+
+
+        EN_ATTENTE signifie qu''une validation OTP est requise; ce n''est pas un
+
+        timeout réseau. B relaie cet état à A puis transmet le code OTP à
+
+        l''opération dédiée. Si l''appel B-C dépasse le timeout convenu (proposé: 5 s, inférieur aux 10 s de A), B lance
+
+        le reversal avec le même transactionId et un operationId stable afin
+
+        que C puisse enregistrer l''annulation anticipée.
+
+
+        Pour une carte, B utilise bin pour le routage et transmet à C le JWE
+
+        encryptedCardData, encryptionKeyId, bin et last4 sans altération. B ne
+
+        déchiffre, ne persiste et ne journalise pas l''enveloppe. C doit accepter
+
+        ce payload et le déchiffrer avec sa clé privée. Pour un wallet, B résout
+
+        le token/cryptogramme via Security et transmet à C la référence opaque
+
+        résultante. Les canaux sont mappés de ECOM/POS_CARD/QR_WALLET vers
+
+        ONLINE/TERMINAL/MOBILE_WALLET.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerAuthorizationRequest'
+            example:
+              transactionId: TXN-2026-000001
+              bin: '411111'
+              last4: '1111'
+              encryptionKeyId: ISSUER-KEY-2026-12
+              encryptedCardData: eyJ...<FICTIONAL_TEST_JWE>...
+              amount: 15000
+              currency: MAD
+              merchantId: MERCHANT-001
+              channel: TERMINAL
+      responses:
+        '200':
+          description: Décision métier, y compris un refus ou une attente OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerDecision'
+              examples:
+                authorized:
+                  summary: Paiement autorisé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: AUTORISEE
+                    authorizationCode: AUTH001
+                otpRequired:
+                  summary: Paiement en attente de validation OTP
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: EN_ATTENTE
+                    reason: OTP_REQUIRED
+                declined:
+                  summary: Paiement refusé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: REFUSEE
+                    reason: INSUFFICIENT_FUNDS
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/authorizations/{transactionId}/otp:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: validateTransactionOtpAtIssuer
+      summary: Transmettre à C le code OTP reçu pour une transaction en attente
+      description: 'B transmet l''OTP fourni dans le parcours A-B. C doit recontrôler le solde
+
+        et les plafonds avant de réserver les fonds. Ne jamais journaliser,
+
+        persister dans les traces ou inclure l''OTP dans un message d''erreur.
+
+        A transmet exactement six chiffres à B; B relaie la même valeur à C.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerOtpRequest'
+            example:
+              otp: '000000'
+      responses:
+        '200':
+          description: Décision métier après validation OTP
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerDecision'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/transactions/{transactionId}/capture:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: captureIssuerAuthorization
+      summary: Capturer l'autorisation auprès de l'émetteur
+      description: 'Le contrat C propose une capture intégrale de la réservation. operationId
+
+        identifie cette opération et doit rester identique lors d''une reprise;
+
+        montant et devise sont exprimés en centimes et doivent correspondre à
+
+        l''autorisation, sauf règle de capture partielle convenue ultérieurement.
+
+
+        Proposé en v0.2.1: B déclenche cette capture automatiquement juste après
+
+        une autorisation AUTORISEE (montant = montant autorisé), puis notifie A
+
+        par le callback CAPTURE_RESULT. Il n''y a donc pas d''opération de
+
+        capture dans le contrat A-B. À approuver par A, B, C et l''encadrant.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerCaptureRequest'
+            example:
+              operationId: B-CAP-000001
+              amount: 15000
+              currency: MAD
+      responses:
+        '200':
+          description: État métier de la transaction après capture
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerDecision'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/transactions/{transactionId}/reversal:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: reverseIssuerAuthorization
+      summary: Annuler techniquement une autorisation
+      description: 'B appelle cette opération après le timeout convenu vers C, y compris
+
+        lorsque la réponse d''autorisation a été perdue. C indique devoir
+
+        mémoriser une annulation anticipée pour empêcher une autorisation tardive
+
+        de réserver les fonds. Utiliser le même operationId à chaque retry;
+
+        l''opération libère la réservation et les plafonds, elle ne remplace pas
+
+        un remboursement après capture.
+
+
+        B utilise ISSUER_TIMEOUT pour le timeout et MERCHANT_CANCELLATION pour
+
+        une annulation demandée par A.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerReversalRequest'
+            example:
+              operationId: B-REV-000001
+              reason: ISSUER_TIMEOUT
+      responses:
+        '200':
+          description: État métier de l'annulation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerDecision'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/transactions/{transactionId}/refunds:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: refundCapturedIssuerTransaction
+      summary: Rembourser tout ou partie d'une transaction capturée
+      description: 'B relaie la demande de remboursement reçue en amont. Le cumul des
+
+        remboursements ne dépasse pas le montant capturé; C crédite la source
+
+        originale même si la carte a expiré. A appelle l''opération avec un
+
+        operationId alors que C attend refundId: B transmet operationId sans
+
+        modification et le réutilise lors d''une reprise pour éviter un double crédit.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerRefundRequest'
+            example:
+              refundId: OP-REFUND-001
+              amount: 5000
+              currency: MAD
+      responses:
+        '200':
+          description: État métier après remboursement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerDecision'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/transactions/{transactionId}:
+    get:
+      tags:
+      - Paiements B-C
+      operationId: getIssuerTransaction
+      summary: Interroger l'état connu par l'émetteur
+      description: 'Utiliser le transactionId généré par A, inchangé. Cette consultation
+
+        aide B à résoudre un résultat incertain; elle ne remplace pas le reversal
+
+        exigé par la règle de timeout du CDC.
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      responses:
+        '200':
+          description: État courant connu par C
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerTransaction'
+              example:
+                transactionId: TXN-2026-000001
+                amount: 30000
+                currency: MAD
+                status: AUTORISEE
+                refundedAmount: 0
+                createdAt: '2026-12-15T13:00:00Z'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+  /api/compensation/files:
+    post:
+      tags:
+      - Compensation
+      operationId: sendCompensationFileToIssuer
+      summary: Transmettre le fichier journalier de compensation à l'émetteur
+      description: 'B transmet les opérations CAPTURE et REFUND selon le schéma JSON proposé
+
+        par C. Même fileId et même contenu doivent renvoyer le même reçu. Un
+
+        fileId identique avec un contenu différent est un conflit. La date
+
+        métier, l''heure de clôture et le fuseau de calcul doivent être convenus
+
+        avec C; businessDate est représenté comme une date ISO 8601 (YYYY-MM-DD).
+
+        '
+      parameters:
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssuerCompensationFile'
+            example:
+              fileId: B-COMP-2026-12-15
+              businessDate: '2026-12-15'
+              entries:
+              - operationId: B-CAP-000001
+                transactionId: TXN-2026-000001
+                amount: 15000
+                currency: MAD
+                type: CAPTURE
+              - operationId: OP-REFUND-001
+                transactionId: TXN-2026-000001
+                amount: 5000
+                currency: MAD
+                type: REFUND
+      responses:
+        '201':
+          description: Fichier reçu; le statut précise son traitement par C
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IssuerFileReceipt'
+              example:
+                fileId: B-COMP-2026-12-15
+                status: RECEIVED
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+    servers:
+    - url: https://issuer-api.cartati.example
+      description: Service émetteur C sur l'environnement commun (URL illustrative); la gateway locale http://localhost:8080
+        reste valable en développement
+components:
+  securitySchemes:
+    AcquirerBearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Authentification Bearer prévue dans le contrat de l'équipe A
+    AcquirerSwitchHmac:
+      type: apiKey
+      in: header
+      name: X-Switch-Signature
+      description: 'Signature HMAC requise par A pour authentifier les callbacks. Canonicalisation,
+
+        fenêtre anti-rejeu, distribution et rotation du secret doivent être définies
+
+        avec A avant implémentation.
+
+        '
+    IssuerbearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'Le contrat C déclare Bearer JWT et exige un service Switch B authentifié.
+
+        Le mécanisme réel d''identité interservice et les permissions sont à
+
+        confirmer; ne pas utiliser l''en-tête X-User-Id comme authentification.
+
+        '
+  parameters:
+    AcquirerTransactionId:
+      name: transactionId
+      in: path
+      required: true
+      description: Identifiant unique généré par A, propagé sans modification
+      schema:
+        type: string
+        example: TXN-2026-000001
+    AcquirerIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 'Même clé et même payload ne produisent qu''une seule opération financière.
+
+        Même clé réutilisée avec un payload différent entraîne un conflit.
+
+        '
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    AcquirerCorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: true
+      description: Identifiant de traçage propagé entre A, B et C sans données sensibles
+      schema:
+        type: string
+        example: CORR-2026-000001
+    AcquirerTraceparent:
+      name: traceparent
+      in: header
+      required: false
+      description: Contexte W3C propagé de A vers B et C.
+      schema:
+        type: string
+        example: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+    AcquirerSwitchSignatureTimestamp:
+      name: X-Switch-Timestamp
+      in: header
+      required: true
+      description: Horodatage UTC pour les contrôles de fraîcheur et de rejeu; fenêtre à convenir avec A.
+      schema:
+        type: string
+        format: date-time
+    IssuerTransactionId:
+      name: transactionId
+      in: path
+      required: true
+      description: Identifiant généré par l'équipe A et transmis inchangé à C
+      schema:
+        type: string
+        minLength: 1
+      example: TXN-2026-000001
+    IssuerIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Même clé et même payload lors des reprises; une même clé avec un payload différent est rejetée.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    IssuerCorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: true
+      description: Identifiant de corrélation transmis sans changement par A puis B.
+      schema:
+        type: string
+        minLength: 1
+    IssuerTraceparent:
+      name: traceparent
+      in: header
+      required: false
+      description: Contexte W3C propagé de A vers B et C.
+      schema:
+        type: string
+  responses:
+    AcquirerBadRequest:
+      description: Format invalide ou champs obligatoires manquants
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+          example:
+            code: INVALID_REQUEST
+            message: The request contains invalid fields
+            timestamp: '2026-12-15T10:00:00Z'
+    AcquirerUnauthorized:
+      description: Authentification absente ou invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+          example:
+            code: UNAUTHORIZED
+            message: Authentication is required
+            timestamp: '2026-12-15T10:00:00Z'
+    AcquirerNotFound:
+      description: Transaction ou ressource inexistante
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+          example:
+            code: TRANSACTION_NOT_FOUND
+            message: Transaction does not exist
+            timestamp: '2026-12-15T10:00:00Z'
+    AcquirerConflict:
+      description: Conflit d'idempotence, d'opération ou de transition d'état
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+          example:
+            code: IDEMPOTENCY_CONFLICT
+            message: The idempotency key was already used with another request
+            timestamp: '2026-12-15T10:00:00Z'
+    AcquirerServiceUnavailable:
+      description: Service de routage ou dépendance indisponible
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+    AcquirerInternalServerError:
+      description: Erreur interne lors du traitement du callback
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AcquirerErrorResponse'
+    IssuerBadRequest:
+      description: Requête invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+    IssuerUnauthorized:
+      description: Authentification requise ou invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+    IssuerForbidden:
+      description: Service authentifié mais non autorisé
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+    IssuerNotFound:
+      description: Transaction ou ressource inexistante
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+    IssuerConflict:
+      description: Conflit métier ou réutilisation d'identifiant/idempotency avec un contenu différent
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+    IssuerUnavailable:
+      description: Service C indisponible; appliquer la politique de timeout et reversal
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/IssuerApiError'
+  schemas:
+    AcquirerPaymentStatus:
+      type: string
+      description: Statuts partagés définis dans le CDC
+      enum:
+      - EN_ATTENTE
+      - AUTORISEE
+      - REFUSEE
+      - ANNULEE
+      - CAPTUREE
+      - REMBOURSEE
+    AcquirerPaymentChannel:
+      type: string
+      enum:
+      - ECOM
+      - POS_CARD
+      - QR_WALLET
+    AcquirerDeclineCode:
+      type: string
+      enum:
+      - INSUFFICIENT_FUNDS
+      - CARD_BLOCKED
+      - CARD_EXPIRED
+      - LIMIT_EXCEEDED
+      - INVALID_OTP
+      - FRAUD_SUSPECTED
+      - BANK_UNAVAILABLE
+    AcquirerPaymentInstrument:
+      oneOf:
+      - $ref: '#/components/schemas/AcquirerCardInstrument'
+      - $ref: '#/components/schemas/AcquirerWalletInstrument'
+      discriminator:
+        propertyName: type
+        mapping:
+          CARD: '#/components/schemas/AcquirerCardInstrument'
+          WALLET: '#/components/schemas/AcquirerWalletInstrument'
+    AcquirerCardInstrument:
+      type: object
+      description: Enveloppe JWE chiffrée côté client; B la relaie sans déchiffrement.
+      required:
+      - type
+      - bin
+      - last4
+      - encryptedCardData
+      - encryptionKeyId
+      properties:
+        type:
+          type: string
+          enum:
+          - CARD
+        bin:
+          type: string
+          pattern: ^[0-9]{6,8}$
+          description: BIN de routage uniquement; jamais le PAN complet.
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+          description: Quatre derniers chiffres uniquement.
+        encryptedCardData:
+          type: string
+          writeOnly: true
+          description: JWE Compact Serialization chiffré par le client et relayé intact à C.
+        encryptionKeyId:
+          type: string
+          description: Identifiant de la clé publique utilisée pour créer le JWE.
+    AcquirerCardEncryptionKey:
+      type: object
+      required:
+      - keyId
+      - algorithm
+      - encryption
+      - publicKey
+      - expiresAt
+      properties:
+        keyId:
+          type: string
+        algorithm:
+          type: string
+          enum:
+          - RSA-OAEP-256
+        encryption:
+          type: string
+          enum:
+          - A256GCM
+        publicKey:
+          type: object
+          additionalProperties: true
+          description: Clé publique de C au format JWK.
+        expiresAt:
+          type: string
+          format: date-time
+    AcquirerOtpRequest:
+      type: object
+      required:
+      - otp
+      properties:
+        otp:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: ^[0-9]{6}$
+          writeOnly: true
+          description: Code à six chiffres; ne jamais persister, journaliser ni tracer.
+    AcquirerWalletInstrument:
+      type: object
+      required:
+      - type
+      - walletToken
+      - cryptogram
+      properties:
+        type:
+          type: string
+          enum:
+          - WALLET
+        walletToken:
+          type: string
+          description: Token du wallet à transmettre au service de tokenisation
+        cryptogram:
+          type: string
+          writeOnly: true
+          description: Cryptogramme write-only; valider l'anti-rejeu et ne jamais le journaliser.
+    AcquirerSwitchAuthorizationRequest:
+      type: object
+      required:
+      - transactionId
+      - merchantId
+      - channel
+      - amount
+      - currency
+      - instrument
+      properties:
+        transactionId:
+          type: string
+          description: Identifiant généré par A; obligatoire et inchangé de bout en bout
+        merchantId:
+          type: string
+        terminalId:
+          type: string
+          nullable: true
+        channel:
+          $ref: '#/components/schemas/AcquirerPaymentChannel'
+        amount:
+          type: integer
+          minimum: 1
+          description: Montant entier en unité mineure (centimes pour MAD)
+        currency:
+          type: string
+          example: MAD
+        instrument:
+          $ref: '#/components/schemas/AcquirerPaymentInstrument'
+    AcquirerSwitchAuthorizationResult:
+      type: object
+      required:
+      - transactionId
+      - status
+      properties:
+        transactionId:
+          type: string
+        status:
+          type: string
+          enum:
+          - AUTORISEE
+          - REFUSEE
+        authorizationCode:
+          type: string
+          nullable: true
+        declineCode:
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/AcquirerDeclineCode'
+        responseCode:
+          type: string
+          nullable: true
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerSwitchPendingResult:
+      type: object
+      required:
+      - transactionId
+      - status
+      properties:
+        transactionId:
+          type: string
+        status:
+          type: string
+          enum:
+          - EN_ATTENTE
+        otpRequired:
+          type: boolean
+          default: false
+          description: True uniquement lorsqu'une validation OTP est requise.
+        message:
+          type: string
+    AcquirerSwitchTransactionStatus:
+      type: object
+      required:
+      - transactionId
+      - status
+      properties:
+        transactionId:
+          type: string
+        status:
+          $ref: '#/components/schemas/AcquirerPaymentStatus'
+        authorizationCode:
+          type: string
+          nullable: true
+        declineCode:
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/AcquirerDeclineCode'
+        responseCode:
+          type: string
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+    AcquirerSwitchReversalRequest:
+      type: object
+      required:
+      - operationId
+      - reasonCode
+      - reason
+      properties:
+        operationId:
+          type: string
+          description: Identifiant unique généré par A; conserver pour les retries
+        reasonCode:
+          type: string
+          enum:
+          - MERCHANT_CANCELLATION
+          description: Code technique relayé par B vers C (C refuse le texte libre).
+        reason:
+          type: string
+          maxLength: 255
+          description: Texte libre informatif, jamais utilisé comme code.
+    AcquirerSwitchRefundRequest:
+      type: object
+      required:
+      - operationId
+      - amount
+      - currency
+      - reason
+      properties:
+        operationId:
+          type: string
+          description: Identifiant unique du remboursement généré par A
+        amount:
+          type: integer
+          minimum: 1
+          description: Montant entier en unité mineure
+        currency:
+          type: string
+        reason:
+          type: string
+          maxLength: 255
+    AcquirerSwitchOperationResult:
+      type: object
+      required:
+      - transactionId
+      - operationId
+      - status
+      properties:
+        transactionId:
+          type: string
+        operationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - SUCCESS
+          - FAILED
+        responseCode:
+          type: string
+          nullable: true
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerSwitchPendingOperationResult:
+      type: object
+      required:
+      - transactionId
+      - operationId
+      - status
+      properties:
+        transactionId:
+          type: string
+        operationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerSwitchCallback:
+      type: object
+      required:
+      - eventId
+      - eventType
+      - transactionId
+      - occurredAt
+      properties:
+        eventId:
+          type: string
+          description: Identifiant unique d'événement généré par B pour la déduplication
+        eventType:
+          type: string
+          enum:
+          - AUTHORIZATION_RESULT
+          - REVERSAL_RESULT
+          - REFUND_RESULT
+          - CAPTURE_RESULT
+        transactionId:
+          type: string
+          description: Identifiant original généré par A
+        occurredAt:
+          type: string
+          format: date-time
+        authorization:
+          $ref: '#/components/schemas/AcquirerAuthorizationCallbackResult'
+        operation:
+          $ref: '#/components/schemas/AcquirerOperationCallbackResult'
+        capture:
+          $ref: '#/components/schemas/AcquirerCaptureCallbackResult'
+    AcquirerAuthorizationCallbackResult:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - AUTORISEE
+          - REFUSEE
+        authorizationCode:
+          type: string
+          nullable: true
+        declineCode:
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/AcquirerDeclineCode'
+        responseCode:
+          type: string
+          nullable: true
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerOperationCallbackResult:
+      type: object
+      required:
+      - operationId
+      - status
+      properties:
+        operationId:
+          type: string
+        status:
+          type: string
+          enum:
+          - SUCCESS
+          - FAILED
+        responseCode:
+          type: string
+          nullable: true
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerCaptureCallbackResult:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - SUCCESS
+          - FAILED
+        capturedAmount:
+          type: integer
+          minimum: 1
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        captureReference:
+          type: string
+          nullable: true
+        responseCode:
+          type: string
+          nullable: true
+        responseMessage:
+          type: string
+          nullable: true
+    AcquirerCallbackAcknowledgement:
+      type: object
+      required:
+      - eventId
+      - received
+      - processed
+      properties:
+        eventId:
+          type: string
+        received:
+          type: boolean
+        processed:
+          type: boolean
+        message:
+          type: string
+    AcquirerErrorResponse:
+      type: object
+      required:
+      - code
+      - message
+      - timestamp
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            type: string
+        correlationId:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+    IssuerApiError:
+      type: object
+      required:
+      - code
+      - message
+      - timestamp
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+      example:
+        code: ACCOUNT_NOT_FOUND
+        message: Compte inexistant
+        timestamp: '2026-12-15T12:00:00Z'
+    IssuerAuthorizationRequest:
+      type: object
+      required:
+      - transactionId
+      - amount
+      - currency
+      - merchantId
+      - channel
+      properties:
+        transactionId:
+          type: string
+          description: Identifiant original généré par A, sans transformation par B
+        bin:
+          type: string
+          pattern: ^[0-9]{6,8}$
+          description: BIN de routage uniquement; jamais le PAN complet.
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+          description: Quatre derniers chiffres uniquement.
+        encryptedCardData:
+          type: string
+          writeOnly: true
+          description: JWE client relayé intact; C seul détient la clé privée et peut le déchiffrer.
+        encryptionKeyId:
+          type: string
+          description: keyId de la clé publique utilisée par le client.
+        cardReference:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Référence opaque fournie par le service de tokenisation B pour un wallet.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Montant en centimes (MAD dans l'exemple C)
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: MAD
+        merchantId:
+          type: string
+        channel:
+          type: string
+          enum:
+          - ONLINE
+          - TERMINAL
+          - MOBILE_WALLET
+          description: 'Mapping depuis A: ECOM -> ONLINE, POS_CARD -> TERMINAL,
+
+            QR_WALLET -> MOBILE_WALLET.
+
+            '
+      oneOf:
+      - required:
+        - bin
+        - last4
+        - encryptedCardData
+        - encryptionKeyId
+      - required:
+        - cardReference
+      example:
+        transactionId: TXN-2026-000001
+        bin: '411111'
+        last4: '1111'
+        encryptionKeyId: ISSUER-KEY-2026-12
+        encryptedCardData: eyJ...<FICTIONAL_TEST_JWE>...
+        amount: 30000
+        currency: MAD
+        merchantId: M001
+        channel: TERMINAL
+    IssuerCardEncryptionKey:
+      type: object
+      required:
+      - keyId
+      - algorithm
+      - encryption
+      - publicKey
+      - expiresAt
+      properties:
+        keyId:
+          type: string
+        algorithm:
+          type: string
+          enum:
+          - RSA-OAEP-256
+        encryption:
+          type: string
+          enum:
+          - A256GCM
+        publicKey:
+          type: object
+          additionalProperties: true
+          description: JWK public de C; aucune clé privée n'est exposée à B.
+        expiresAt:
+          type: string
+          format: date-time
+    IssuerDecision:
+      type: object
+      required:
+      - transactionId
+      - status
+      properties:
+        transactionId:
+          type: string
+        status:
+          type: string
+          enum:
+          - EN_ATTENTE
+          - AUTORISEE
+          - REFUSEE
+          - ANNULEE
+          - CAPTUREE
+          - REMBOURSEE
+        reason:
+          type: string
+          enum:
+          - OTP_REQUIRED
+          - INSUFFICIENT_FUNDS
+          - CARD_BLOCKED
+          - CARD_EXPIRED
+          - LIMIT_EXCEEDED
+          - INVALID_OTP
+          - FRAUD_SUSPECTED
+          - BANK_UNAVAILABLE
+          - ISSUER_TIMEOUT
+          - MERCHANT_CANCELLATION
+          description: Codes de refus communs, état OTP ou raison d'annulation.
+        authorizationCode:
+          type: string
+      example:
+        transactionId: TXN-2026-000001
+        status: AUTORISEE
+        authorizationCode: AUTH001
+    IssuerOtpRequest:
+      type: object
+      required:
+      - otp
+      properties:
+        otp:
+          type: string
+          minLength: 6
+          maxLength: 6
+          writeOnly: true
+          pattern: ^[0-9]{6}$
+          description: Exactement six chiffres; ne jamais stocker, journaliser ni tracer la valeur.
+          example: '000000'
+    IssuerCaptureRequest:
+      type: object
+      required:
+      - operationId
+      - amount
+      - currency
+      properties:
+        operationId:
+          type: string
+          description: Identifiant stable de capture; réutiliser à chaque retry
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Montant en centimes
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: MAD
+      example:
+        operationId: B-CAP-000001
+        amount: 15000
+        currency: MAD
+    IssuerReversalRequest:
+      type: object
+      required:
+      - operationId
+      - reason
+      properties:
+        operationId:
+          type: string
+          description: Identifiant stable d'annulation; réutiliser à chaque retry
+        reason:
+          type: string
+          enum:
+          - ISSUER_TIMEOUT
+          - MERCHANT_CANCELLATION
+          description: Motif normalisé du reversal.
+      example:
+        operationId: B-REV-000001
+        reason: ISSUER_TIMEOUT
+    IssuerRefundRequest:
+      type: object
+      required:
+      - refundId
+      - amount
+      - currency
+      properties:
+        refundId:
+          type: string
+          description: 'Identifiant stable; B transmet operationId fourni par A sans le
+
+            modifier et le réutilise lors des reprises.
+
+            '
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Montant en centimes; cumul inférieur ou égal au montant capturé
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: MAD
+      example:
+        refundId: OP-REFUND-001
+        amount: 5000
+        currency: MAD
+    IssuerTransaction:
+      type: object
+      required:
+      - transactionId
+      - amount
+      - currency
+      - status
+      - refundedAmount
+      - createdAt
+      properties:
+        transactionId:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Montant en centimes
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        status:
+          type: string
+          enum:
+          - EN_ATTENTE
+          - AUTORISEE
+          - REFUSEE
+          - ANNULEE
+          - CAPTUREE
+          - REMBOURSEE
+        refundedAmount:
+          type: integer
+          format: int64
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+    IssuerCompensationEntry:
+      type: object
+      required:
+      - operationId
+      - transactionId
+      - amount
+      - currency
+      - type
+      properties:
+        operationId:
+          type: string
+        transactionId:
+          type: string
+          description: Identifiant généré par A et transmis sans changement
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Montant en centimes
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        type:
+          type: string
+          enum:
+          - CAPTURE
+          - REFUND
+    IssuerCompensationFile:
+      type: object
+      required:
+      - fileId
+      - businessDate
+      - entries
+      properties:
+        fileId:
+          type: string
+          description: Identifiant stable du fichier pour la déduplication
+        businessDate:
+          type: string
+          format: date
+          description: Date métier YYYY-MM-DD; fuseau et heure de clôture à convenir
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/IssuerCompensationEntry'
+      example:
+        fileId: B-COMP-2026-12-15
+        businessDate: '2026-12-15'
+        entries:
+        - operationId: B-CAP-000001
+          transactionId: TXN-2026-000001
+          amount: 15000
+          currency: MAD
+          type: CAPTURE
+    IssuerFileReceipt:
+      type: object
+      required:
+      - fileId
+      - status
+      properties:
+        fileId:
+          type: string
+        status:
+          type: string
+          enum:
+          - RECEIVED
+          - VALIDATED
+          - REJECTED
+      example:
+        fileId: B-COMP-2026-12-15
+        status: RECEIVED
