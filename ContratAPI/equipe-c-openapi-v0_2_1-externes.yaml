@@ -1,0 +1,869 @@
+openapi: 3.0.3
+info:
+  title: CARTATI - Equipe C - APIs externes (inter-équipes)
+  version: 0.2.1-draft
+  description: 'EXTRAIT : uniquement les APIs de communication entre équipes. Les APIs internes ont été retirées.
+
+
+    Copie de travail du contrat C v0.1.0, alignée sur A v1.4.2-draft et le
+
+    contrat B-C v0.2.1-draft. Le client chiffre les données carte en JWE avec
+
+    la clé publique de C; B relaie le ciphertext sans y accéder; seul C détient
+
+    la clé privée. C publie la clé publique via le nouvel endpoint d''intégration.
+
+    Les OTP sont exactement six chiffres et ne sont jamais journalisés.
+
+    Les en-têtes d''idempotence, corrélation et trace sont documentés sur les
+
+    opérations consommées par B.
+
+    '
+servers:
+- url: https://issuer-api.cartati.example
+  description: Service émetteur C sur l'environnement commun (URL illustrative)
+- url: http://localhost:8080
+  description: Gateway local proposé, backend non encore implémenté
+security:
+- bearerAuth: []
+tags:
+- name: Paiements B-C
+- name: Compensation
+paths:
+  /api/card-encryption-keys/current:
+    get:
+      tags:
+      - Paiements B-C
+      summary: Publier la clé publique JWK courante pour le chiffrement côté client
+      description: 'Endpoint de service consommé par B, qui relaie la clé à A pour son proxy
+
+        public. C est le seul service autorisé à détenir la clé privée. L''algorithme
+
+        est RSA-OAEP-256 avec A256GCM et keyId; rotation, révocation et validité
+
+        doivent suivre la politique approuvée par A/B/C et l''encadrant.
+
+        '
+      operationId: get_api_card_encryption_keys_current
+      parameters:
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Clé publique active de l'émetteur
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardEncryptionKey'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service de clé indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/authorizations:
+    post:
+      tags:
+      - Paiements B-C
+      summary: Autoriser un paiement
+      description: 'Accès réservé au service Switch B. Même transactionId et même requête:
+
+        même décision initiale, sans double réservation. Montants en unités
+
+        mineures. Timeout B-C proposé: 5 s (inférieur aux 10 s de A); au-delà B
+
+        envoie un reversal ISSUER_TIMEOUT. Refus métier en HTTP 200. En ligne, C initie la livraison OTP
+
+        et retourne EN_ATTENTE / OTP_REQUIRED. Pour une carte, C déchiffre
+
+        encryptedCardData avec sa clé privée; PAN/CVV ne sont jamais transmis
+
+        en clair à A/B ni journalisés. Pour un wallet, C reçoit cardReference.
+
+        '
+      operationId: post_api_authorizations
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Authorization'
+  /api/authorizations/{transactionId}/otp:
+    post:
+      tags:
+      - Paiements B-C
+      summary: Valider OTP
+      description: 'Accès réservé au service Switch B. Valider un OTP de six chiffres,
+
+        recontrôler fonds et plafonds avant réservation; ne jamais journaliser
+
+        ni persister la valeur reçue.
+
+        '
+      operationId: post_api_authorizations__transactionId__otp
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Otp'
+  /api/transactions/{transactionId}/capture:
+    post:
+      tags:
+      - Paiements B-C
+      summary: Capturer
+      description: 'Accès : Service Switch B authentifié. Débiter une seule fois la réservation; capture intégrale, déclenchée
+        par B juste après l''autorisation (proposé; à approuver par A, B, C et l''encadrant). Identifiant opération unique
+        et idempotent.'
+      operationId: post_api_transactions__transactionId__capture
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Capture'
+  /api/transactions/{transactionId}/reversal:
+    post:
+      tags:
+      - Paiements B-C
+      summary: Annuler techniquement
+      description: 'Accès : Service Switch B authentifié. Libérer la réservation et les plafonds; conserver une annulation
+        anticipée pour éviter une autorisation tardive. Identifiant opération unique et idempotent.'
+      operationId: post_api_transactions__transactionId__reversal
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Reversal'
+  /api/transactions/{transactionId}/refunds:
+    post:
+      tags:
+      - Paiements B-C
+      summary: Rembourser
+      description: 'Accès : Service Switch B authentifié. Après capture; cumul limité au montant capturé; créditer la source
+        originale même si carte expirée. Identifiant opération unique et idempotent.'
+      operationId: post_api_transactions__transactionId__refunds
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Refund'
+  /api/transactions/{transactionId}:
+    get:
+      tags:
+      - Paiements B-C
+      summary: Statut transaction
+      description: 'Accès : Service Switch B authentifié. '
+      operationId: get_api_transactions__transactionId_
+      parameters:
+      - name: transactionId
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Transaction'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/compensation/files:
+    post:
+      tags:
+      - Compensation
+      summary: Recevoir fichier de compensation
+      description: 'Accès : Service Switch B authentifié. JSON proposé; même fileId et contenu identique: même reçu.'
+      operationId: post_api_compensation_files
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationId'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '201':
+          description: Succès
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileReceipt'
+        '400':
+          description: Requête invalide
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: Authentification requise
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: Accès interdit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: Ressource absente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Conflit métier ou idempotence
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Service indisponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompensationFile'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Réutiliser la même clé et le même contenu sur une reprise; contenu différent avec la même clé = conflit.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    CorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: true
+      description: Identifiant de corrélation transmis sans changement par A et B.
+      schema:
+        type: string
+        minLength: 1
+    Traceparent:
+      name: traceparent
+      in: header
+      required: false
+      description: Contexte W3C de traçage, sans données de carte ou OTP.
+      schema:
+        type: string
+  schemas:
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+      required:
+      - code
+      - message
+      - timestamp
+      example:
+        code: ACCOUNT_NOT_FOUND
+        message: Compte inexistant
+        timestamp: '2026-12-15T12:00:00Z'
+    CardEncryptionKey:
+      type: object
+      required:
+      - keyId
+      - algorithm
+      - encryption
+      - publicKey
+      - expiresAt
+      properties:
+        keyId:
+          type: string
+        algorithm:
+          type: string
+          enum:
+          - RSA-OAEP-256
+        encryption:
+          type: string
+          enum:
+          - A256GCM
+        publicKey:
+          type: object
+          additionalProperties: true
+          description: JWK public uniquement; la clé privée reste exclusivement chez C.
+        expiresAt:
+          type: string
+          format: date-time
+    Authorization:
+      type: object
+      properties:
+        transactionId:
+          type: string
+        bin:
+          type: string
+          pattern: ^[0-9]{6,8}$
+          description: BIN de routage uniquement; jamais le PAN complet.
+        last4:
+          type: string
+          pattern: ^[0-9]{4}$
+          description: Quatre derniers chiffres uniquement.
+        encryptedCardData:
+          type: string
+          writeOnly: true
+          description: JWE client transmis sans altération; C seul peut le déchiffrer.
+        encryptionKeyId:
+          type: string
+          description: Identifiant de la clé publique utilisée par le client.
+        cardReference:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Référence opaque pour un instrument wallet résolu par B.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        merchantId:
+          type: string
+        channel:
+          type: string
+          enum:
+          - ONLINE
+          - TERMINAL
+          - MOBILE_WALLET
+      required:
+      - transactionId
+      - amount
+      - currency
+      - merchantId
+      - channel
+      oneOf:
+      - required:
+        - bin
+        - last4
+        - encryptedCardData
+        - encryptionKeyId
+      - required:
+        - cardReference
+      example:
+        transactionId: TX001
+        bin: '411111'
+        last4: '1111'
+        encryptionKeyId: ISSUER-KEY-2026-12
+        encryptedCardData: eyJ...<FICTIONAL_TEST_JWE>...
+        amount: 30000
+        currency: MAD
+        merchantId: M001
+        channel: TERMINAL
+    Decision:
+      type: object
+      properties:
+        transactionId:
+          type: string
+        status:
+          type: string
+          enum:
+          - EN_ATTENTE
+          - AUTORISEE
+          - REFUSEE
+          - ANNULEE
+          - CAPTUREE
+          - REMBOURSEE
+        reason:
+          type: string
+          enum:
+          - OTP_REQUIRED
+          - INSUFFICIENT_FUNDS
+          - CARD_BLOCKED
+          - CARD_EXPIRED
+          - LIMIT_EXCEEDED
+          - INVALID_OTP
+          - FRAUD_SUSPECTED
+          - BANK_UNAVAILABLE
+          - ISSUER_TIMEOUT
+          - MERCHANT_CANCELLATION
+          description: Code de refus commun, état OTP ou raison de reversal.
+        authorizationCode:
+          type: string
+      required:
+      - transactionId
+      - status
+      example:
+        transactionId: TX001
+        status: AUTORISEE
+        authorizationCode: AUTH001
+    Otp:
+      type: object
+      properties:
+        otp:
+          type: string
+          writeOnly: true
+          minLength: 6
+          maxLength: 6
+          pattern: ^[0-9]{6}$
+          description: Code OTP à exactement six chiffres; ne jamais stocker ou journaliser.
+          example: '123456'
+      required:
+      - otp
+    Capture:
+      type: object
+      properties:
+        operationId:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+      required:
+      - operationId
+      - amount
+      - currency
+    Reversal:
+      type: object
+      properties:
+        operationId:
+          type: string
+        reason:
+          type: string
+          enum:
+          - ISSUER_TIMEOUT
+          - MERCHANT_CANCELLATION
+      required:
+      - operationId
+      - reason
+    Refund:
+      type: object
+      properties:
+        refundId:
+          type: string
+          description: Identifiant stable de remboursement; B transmet operationId de A sans modification.
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+      required:
+      - refundId
+      - amount
+      - currency
+    Transaction:
+      type: object
+      properties:
+        transactionId:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        status:
+          type: string
+          enum:
+          - EN_ATTENTE
+          - AUTORISEE
+          - REFUSEE
+          - ANNULEE
+          - CAPTUREE
+          - REMBOURSEE
+        refundedAmount:
+          type: integer
+          format: int64
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+      required:
+      - transactionId
+      - amount
+      - currency
+      - status
+      - refundedAmount
+      - createdAt
+    CompensationEntry:
+      type: object
+      properties:
+        operationId:
+          type: string
+        transactionId:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+        type:
+          type: string
+          enum:
+          - CAPTURE
+          - REFUND
+      required:
+      - operationId
+      - transactionId
+      - amount
+      - currency
+      - type
+    CompensationFile:
+      type: object
+      properties:
+        fileId:
+          type: string
+        businessDate:
+          type: string
+          format: date
+          description: Date métier ISO 8601 YYYY-MM-DD; fuseau et clôture à convenir avec B.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompensationEntry'
+      required:
+      - fileId
+      - businessDate
+      - entries
+    FileReceipt:
+      type: object
+      properties:
+        fileId:
+          type: string
+        status:
+          type: string
+          enum:
+          - RECEIVED
+          - VALIDATED
+          - REJECTED
+      required:
+      - fileId
+      - status
