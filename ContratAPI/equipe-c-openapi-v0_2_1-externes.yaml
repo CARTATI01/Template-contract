@@ -1,32 +1,24 @@
+# CARTATI - contrat externe B-C uniquement ; 0.2.0-draft
 openapi: 3.0.3
 info:
-  title: CARTATI - Equipe C - APIs externes (inter-équipes)
-  version: 0.2.1-draft
-  description: 'EXTRAIT : uniquement les APIs de communication entre équipes. Les APIs internes ont été retirées.
-
-
-    Copie de travail du contrat C v0.1.0, alignée sur A v1.4.2-draft et le
-
-    contrat B-C v0.2.1-draft. Le client chiffre les données carte en JWE avec
-
-    la clé publique de C; B relaie le ciphertext sans y accéder; seul C détient
-
-    la clé privée. C publie la clé publique via le nouvel endpoint d''intégration.
-
-    Les OTP sont exactement six chiffres et ne sont jamais journalisés.
-
-    Les en-têtes d''idempotence, corrélation et trace sont documentés sur les
-
-    opérations consommées par B.
-
-    '
+  title: CARTATI - Equipe C - Contrat externe B-C
+  version: 0.2.0-draft
+  description: Contrat externe d'intégration B-C (Switch interbancaire vers banque émettrice), extrait des
+    huit opérations du contrat global C v0.2.0-draft. Projet pédagogique exclusivement fictif. Les opérations
+    Paiements B-C sont fournies par issuer-core-service; la réception de compensation relève de reconciliation-service.
+    Les routes, méthodes, paramètres, schémas et réponses sont conservés pour préserver la compatibilité. Les
+    API porteur, agent, administration, identité et échanges internes C sont exclues. Alignement de travail
+    sur Switch 0.2.1-draft et Equipe A 1.4.2-draft, à valider conjointement. Montants en centimes entiers,
+    BigDecimal en Java, instants ISO 8601 UTC. Ne jamais journaliser PAN complet, CVV, OTP, enveloppes chiffrées
+    ou secrets. Les routes Gateway et l'authentification interservices restent à configurer; ce contrat ne
+    constitue pas un service déjà déployé ni une API publique.
 servers:
-- url: https://issuer-api.cartati.example
-  description: Service émetteur C sur l'environnement commun (URL illustrative)
+- url: http://localhost:8085
+  description: Gateway locale Docker du socle (port hôte utilisé lors des tests). Routage C à configurer.
 - url: http://localhost:8080
-  description: Gateway local proposé, backend non encore implémenté
+  description: Gateway locale Maven (si lancée sur ce port).
 security:
-- bearerAuth: []
+- IssuerbearerAuth: []
 tags:
 - name: Paiements B-C
 - name: Compensation
@@ -35,540 +27,540 @@ paths:
     get:
       tags:
       - Paiements B-C
-      summary: Publier la clé publique JWK courante pour le chiffrement côté client
-      description: 'Endpoint de service consommé par B, qui relaie la clé à A pour son proxy
+      operationId: getIssuerCardEncryptionKey
+      summary: Obtenir la clé publique JWK de l'émetteur
+      x-to-be-agreed: Nouvel endpoint inclus dans la copie C v0.2.0-draft; C doit approuver ce mécanisme ou
+        fournir une alternative.
+      description: 'B récupère/cache la clé publique active de C puis l''expose à A via
 
-        public. C est le seul service autorisé à détenir la clé privée. L''algorithme
+        GET /switch/v1/card-encryption-keys/current. C conserve exclusivement
 
-        est RSA-OAEP-256 avec A256GCM et keyId; rotation, révocation et validité
+        la clé privée. La rotation, révocation, validité et disponibilité sont
 
-        doivent suivre la politique approuvée par A/B/C et l''encadrant.
+        à convenir avant intégration.
 
-        '
-      operationId: get_api_card_encryption_keys_current
+
+
+        Uniquement la clé publique est retournée. Utiliser exclusivement des clés et données de simulation;
+        identifiant et durée de validité à définir avec A/B. L''endpoint ne fournit aucune information privée
+        ni donnée de carte.'
       parameters:
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       responses:
         '200':
-          description: Clé publique active de l'émetteur
+          description: Clé publique courante de C
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/CardEncryptionKey'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '503':
-          description: Service de clé indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
   /api/authorizations:
     post:
       tags:
       - Paiements B-C
-      summary: Autoriser un paiement
-      description: 'Accès réservé au service Switch B. Même transactionId et même requête:
-
-        même décision initiale, sans double réservation. Montants en unités
-
-        mineures. Timeout B-C proposé: 5 s (inférieur aux 10 s de A); au-delà B
-
-        envoie un reversal ISSUER_TIMEOUT. Refus métier en HTTP 200. En ligne, C initie la livraison OTP
-
-        et retourne EN_ATTENTE / OTP_REQUIRED. Pour une carte, C déchiffre
-
-        encryptedCardData avec sa clé privée; PAN/CVV ne sont jamais transmis
-
-        en clair à A/B ni journalisés. Pour un wallet, C reçoit cardReference.
-
-        '
       operationId: post_api_authorizations
+      summary: Demander l'autorisation d'un paiement
+      description: 'B relaie le transactionId généré par A, sans le remplacer. Pour le même
+
+        transactionId et le même contenu, C doit renvoyer la même décision
+
+        initiale sans créer une seconde réservation. Une réponse métier refusée
+
+        est un HTTP 200 avec status REFUSEE.
+
+
+        EN_ATTENTE signifie qu''une validation OTP est requise; ce n''est pas un
+
+        timeout réseau. B relaie cet état à A puis transmet le code OTP à
+
+        l''opération dédiée. Si l''appel B-C dépasse le timeout convenu (proposé: 5 s, inférieur aux 10 s de
+        A), B lance
+
+        le reversal avec le même transactionId et un operationId stable afin
+
+        que C puisse enregistrer l''annulation anticipée.
+
+
+        Pour une carte, B utilise bin pour le routage et transmet à C le JWE
+
+        encryptedCardData, encryptionKeyId, bin et last4 sans altération. B ne
+
+        déchiffre, ne persiste et ne journalise pas l''enveloppe. C doit accepter
+
+        ce payload et le déchiffrer avec sa clé privée. Pour un wallet, B résout
+
+        le token/cryptogramme via Security et transmet à C la référence opaque
+
+        résultante. Les canaux sont mappés de ECOM/POS_CARD/QR_WALLET vers
+
+        ONLINE/TERMINAL/MOBILE_WALLET.
+
+
+
+        Proposition C à valider : contrôle de cohérence canal/instrument (ONLINE et TERMINAL : enveloppe; MOBILE_WALLET
+        : référence résolue). Les branches du oneOf sont exclusives. Un paiement volontaire distinct possède
+        son propre transactionId. Si une annulation anticipée existe avant la première autorisation, renvoyer
+        ANNULEE sans réserver. Si une décision historique existe déjà, la retransmettre conformément à l''idempotence;
+        B ne doit jamais réactiver un paiement annulé sur cette base. En cas de résultat incertain, consulter
+        l''état courant avant toute capture. Les erreurs de carte non reconnue ou de données invalides et leur
+        mapping précis vers A restent à valider.'
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
-      responses:
-        '200':
-          description: Succès
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Decision'
-        '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Authorization'
-  /api/authorizations/{transactionId}/otp:
-    post:
-      tags:
-      - Paiements B-C
-      summary: Valider OTP
-      description: 'Accès réservé au service Switch B. Valider un OTP de six chiffres,
-
-        recontrôler fonds et plafonds avant réservation; ne jamais journaliser
-
-        ni persister la valeur reçue.
-
-        '
-      operationId: post_api_authorizations__transactionId__otp
-      parameters:
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+            example:
+              transactionId: TXN-2026-000001
+              bin: '411111'
+              last4: '1111'
+              encryptionKeyId: ISSUER-KEY-2026-12
+              encryptedCardData: eyJ...<FICTIONAL_TEST_JWE>...
+              amount: 15000
+              currency: MAD
+              merchantId: MERCHANT-001
+              channel: TERMINAL
       responses:
         '200':
-          description: Succès
+          description: Décision métier, y compris un refus ou une attente OTP
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Decision'
+              examples:
+                authorized:
+                  summary: Paiement autorisé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: AUTORISEE
+                    authorizationCode: AUTH001
+                otpRequired:
+                  summary: Paiement en attente de validation OTP
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: EN_ATTENTE
+                    reason: OTP_REQUIRED
+                declined:
+                  summary: Paiement refusé
+                  value:
+                    transactionId: TXN-2026-000001
+                    status: REFUSEE
+                    reason: INSUFFICIENT_FUNDS
         '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerBadRequest'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerForbidden'
         '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerNotFound'
         '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerConflict'
         '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
+  /api/authorizations/{transactionId}/otp:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: post_api_authorizations__transactionId__otp
+      summary: Transmettre à C le code OTP reçu pour une transaction en attente
+      description: 'B transmet l''OTP fourni dans le parcours A-B. C doit recontrôler le solde
+
+        et les plafonds avant de réserver les fonds. Ne jamais journaliser,
+
+        persister dans les traces ou inclure l''OTP dans un message d''erreur.
+
+        A transmet exactement six chiffres à B; B relaie la même valeur à C.
+
+
+
+        Proposition C à valider : le challenge actif est corrélé au transactionId, valable pendant une durée
+        configurée, avec nombre d''essais limité. Nouvelle saisie volontaire = nouvelle clé d''idempotence;
+        retry technique = même clé, aucune tentative supplémentaire. Tant qu''un nouvel essai est permis, retour
+        EN_ATTENTE / OTP_REQUIRED; à expiration ou épuisement, REFUSEE / INVALID_OTP. Ne jamais exposer le
+        code dans une API de lecture. Le parcours de remise du code fictif au porteur relève de C et reste
+        à valider; aucune réservation financière avant validation réussie. Après annulation, aucun OTP ne peut
+        réactiver la transaction.'
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Otp'
-  /api/transactions/{transactionId}/capture:
-    post:
-      tags:
-      - Paiements B-C
-      summary: Capturer
-      description: 'Accès : Service Switch B authentifié. Débiter une seule fois la réservation; capture intégrale, déclenchée
-        par B juste après l''autorisation (proposé; à approuver par A, B, C et l''encadrant). Identifiant opération unique
-        et idempotent.'
-      operationId: post_api_transactions__transactionId__capture
-      parameters:
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+            example:
+              otp: '000000'
       responses:
         '200':
-          description: Succès
+          description: Décision métier après validation OTP
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Decision'
         '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerBadRequest'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerForbidden'
         '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerNotFound'
         '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerConflict'
         '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
+  /api/transactions/{transactionId}/capture:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: post_api_transactions__transactionId__capture
+      summary: Capturer l'autorisation auprès de l'émetteur
+      description: 'Le contrat C propose une capture intégrale de la réservation. operationId
+
+        identifie cette opération et doit rester identique lors d''une reprise;
+
+        montant exprimé en centimes et devise doivent correspondre à
+
+        l''autorisation, sauf règle de capture partielle convenue ultérieurement.
+
+
+        Proposé en v0.2.1: B déclenche cette capture automatiquement juste après
+
+        une autorisation AUTORISEE (montant = montant autorisé), puis notifie A
+
+        par le callback CAPTURE_RESULT. Il n''y a donc pas d''opération de
+
+        capture dans le contrat A-B. À approuver par A, B, C et l''encadrant.
+
+
+
+        Proposition C : capture intégrale seulement, atomique avec l''écriture définitive. Une capture répétée
+        ne débite jamais deux fois. Capture après annulation, capture d''un montant différent, ou état incompatible
+        : HTTP 409. Timeout sur capture : état incertain, vérifier l''état courant et réutiliser le même operationId,
+        sans nouveau débit; procédure B-C à approuver.'
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Capture'
-  /api/transactions/{transactionId}/reversal:
-    post:
-      tags:
-      - Paiements B-C
-      summary: Annuler techniquement
-      description: 'Accès : Service Switch B authentifié. Libérer la réservation et les plafonds; conserver une annulation
-        anticipée pour éviter une autorisation tardive. Identifiant opération unique et idempotent.'
-      operationId: post_api_transactions__transactionId__reversal
-      parameters:
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+            example:
+              operationId: B-CAP-000001
+              amount: 15000
+              currency: MAD
       responses:
         '200':
-          description: Succès
+          description: État métier de la transaction après capture
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Decision'
         '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerBadRequest'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerForbidden'
         '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerNotFound'
         '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerConflict'
         '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
+  /api/transactions/{transactionId}/reversal:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: post_api_transactions__transactionId__reversal
+      summary: Annuler techniquement une autorisation
+      description: 'B appelle cette opération après le timeout convenu vers C, y compris
+
+        lorsque la réponse d''autorisation a été perdue. C indique devoir
+
+        mémoriser une annulation anticipée pour empêcher une autorisation tardive
+
+        de réserver les fonds. Utiliser le même operationId à chaque retry;
+
+        l''opération libère la réservation et les plafonds, elle ne remplace pas
+
+        un remboursement après capture.
+
+
+        B utilise ISSUER_TIMEOUT pour le timeout et MERCHANT_CANCELLATION pour
+
+        une annulation demandée par A.
+
+
+
+        Proposition C : reversal avant autorisation mémorisé durablement par transactionId, puis retourne ANNULEE.
+        Après capture, le reversal ne crédite pas le compte; état incompatible (409) et investigation si résultat
+        incertain. Annulation après capture via remboursement autorisé, pas via reversal. Le contrat de consultation
+        d''une annulation anticipée seule et la course capture/reversal sont à valider avec B.'
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Reversal'
-  /api/transactions/{transactionId}/refunds:
-    post:
-      tags:
-      - Paiements B-C
-      summary: Rembourser
-      description: 'Accès : Service Switch B authentifié. Après capture; cumul limité au montant capturé; créditer la source
-        originale même si carte expirée. Identifiant opération unique et idempotent.'
-      operationId: post_api_transactions__transactionId__refunds
-      parameters:
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+            example:
+              operationId: B-REV-000001
+              reason: ISSUER_TIMEOUT
       responses:
         '200':
-          description: Succès
+          description: État métier de l'annulation
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Decision'
         '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerBadRequest'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerForbidden'
         '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerNotFound'
         '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerConflict'
         '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
+  /api/transactions/{transactionId}/refunds:
+    post:
+      tags:
+      - Paiements B-C
+      operationId: post_api_transactions__transactionId__refunds
+      summary: Rembourser tout ou partie d'une transaction capturée
+      description: 'B relaie la demande de remboursement reçue en amont. Le cumul des
+
+        remboursements ne dépasse pas le montant capturé; C crédite la source
+
+        originale même si la carte a expiré. A appelle l''opération avec un
+
+        operationId alors que C attend refundId: B transmet operationId sans
+
+        modification et le réutilise lors d''une reprise pour éviter un double crédit.
+
+
+
+        Proposition C : sous verrou, vérifier le montant capturé et les remboursements déjà réussis. Le remboursement
+        partiel laisse CAPTUREE; le remboursement intégral donne REMBOURSEE. En cas de source clôturée, ne
+        pas créditer un autre compte arbitrairement : état incompatible/anomalie et procédure à valider. L''operationId
+        de compensation reprend exactement refundId.'
+      parameters:
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Refund'
+            example:
+              refundId: OP-REFUND-001
+              amount: 5000
+              currency: MAD
+      responses:
+        '200':
+          description: État métier après remboursement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
   /api/transactions/{transactionId}:
     get:
       tags:
       - Paiements B-C
-      summary: Statut transaction
-      description: 'Accès : Service Switch B authentifié. '
       operationId: get_api_transactions__transactionId_
+      summary: Interroger l'état connu par l'émetteur
+      description: 'Utiliser le transactionId généré par A, inchangé. Cette consultation
+
+        aide B à résoudre un résultat incertain; elle ne remplace pas le reversal
+
+        exigé par la règle de timeout du CDC.
+
+
+
+        Le statut retourné est l''état courant, différent éventuellement de la réponse historique d''une opération
+        idempotente. Si seule une annulation anticipée sans données de transaction existe, le format de retour
+        reste à convenir (ne pas inventer de montant).'
       parameters:
-      - name: transactionId
-        in: path
-        required: true
-        schema:
-          type: string
-          minLength: 1
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
+      - $ref: '#/components/parameters/IssuerTransactionId'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       responses:
         '200':
-          description: Succès
+          description: État courant connu par C
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Transaction'
+              example:
+                transactionId: TXN-2026-000001
+                amount: 30000
+                currency: MAD
+                status: AUTORISEE
+                refundedAmount: 0
+                createdAt: '2026-12-15T13:00:00Z'
         '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerBadRequest'
         '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnauthorized'
         '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerForbidden'
         '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerNotFound'
         '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerConflict'
         '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
   /api/compensation/files:
     post:
       tags:
       - Compensation
-      summary: Recevoir fichier de compensation
-      description: 'Accès : Service Switch B authentifié. JSON proposé; même fileId et contenu identique: même reçu.'
       operationId: post_api_compensation_files
+      summary: Transmettre le fichier journalier de compensation à l'émetteur
+      description: 'B transmet les opérations CAPTURE et REFUND selon le schéma JSON proposé
+
+        par C. Même fileId et même contenu doivent renvoyer le même reçu. Un
+
+        fileId identique avec un contenu différent est un conflit. La date
+
+        métier, l''heure de clôture et le fuseau de calcul doivent être convenus
+
+        avec C; businessDate est représenté comme une date ISO 8601 (YYYY-MM-DD).
+
+
+
+        Proposition C : import atomique et validation du contenu, conservation du reçu initial pour les reprises.
+        Les lignes sont uniquement CAPTURE et REFUND. Une ligne en écart (montant, devise, type, opération
+        absente, état incompatible) génère une anomalie sans modification automatique du solde. Ne pas modifier
+        le schéma partagé pour y ajouter un statut sans accord de B.'
       parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationId'
-      - $ref: '#/components/parameters/Traceparent'
-      responses:
-        '201':
-          description: Succès
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FileReceipt'
-        '400':
-          description: Requête invalide
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '401':
-          description: Authentification requise
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '403':
-          description: Accès interdit
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '404':
-          description: Ressource absente
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '409':
-          description: Conflit métier ou idempotence
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-        '503':
-          description: Service indisponible
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
+      - $ref: '#/components/parameters/IssuerIdempotencyKey'
+      - $ref: '#/components/parameters/IssuerCorrelationId'
+      - $ref: '#/components/parameters/IssuerTraceparent'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CompensationFile'
+            example:
+              fileId: B-COMP-2026-12-15
+              businessDate: '2026-12-15'
+              entries:
+              - operationId: B-CAP-000001
+                transactionId: TXN-2026-000001
+                amount: 15000
+                currency: MAD
+                type: CAPTURE
+              - operationId: OP-REFUND-001
+                transactionId: TXN-2026-000001
+                amount: 5000
+                currency: MAD
+                type: REFUND
+      responses:
+        '201':
+          description: Fichier reçu; le statut précise son traitement par C
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileReceipt'
+              example:
+                fileId: B-COMP-2026-12-15
+                status: RECEIVED
+        '400':
+          $ref: '#/components/responses/IssuerBadRequest'
+        '401':
+          $ref: '#/components/responses/IssuerUnauthorized'
+        '403':
+          $ref: '#/components/responses/IssuerForbidden'
+        '404':
+          $ref: '#/components/responses/IssuerNotFound'
+        '409':
+          $ref: '#/components/responses/IssuerConflict'
+        '503':
+          $ref: '#/components/responses/IssuerUnavailable'
+      security:
+      - IssuerbearerAuth: []
+      x-source-contract: switch-openapi-v0_2_1.yaml
 components:
   securitySchemes:
-    bearerAuth:
+    IssuerbearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-  parameters:
-    IdempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: true
-      description: Réutiliser la même clé et le même contenu sur une reprise; contenu différent avec la même clé = conflit.
-      schema:
-        type: string
-        minLength: 16
-        maxLength: 128
-    CorrelationId:
-      name: X-Correlation-ID
-      in: header
-      required: true
-      description: Identifiant de corrélation transmis sans changement par A et B.
-      schema:
-        type: string
-        minLength: 1
-    Traceparent:
-      name: traceparent
-      in: header
-      required: false
-      description: Contexte W3C de traçage, sans données de carte ou OTP.
-      schema:
-        type: string
+      description: 'Le contrat C déclare Bearer JWT et exige un service Switch B authentifié.
+
+        Le mécanisme réel d''identité interservice et les permissions sont à
+
+        confirmer; ne pas utiliser l''en-tête X-User-Id comme authentification.
+
+        '
   schemas:
     Error:
       type: object
+      required:
+      - code
+      - message
+      - timestamp
       properties:
         code:
           type: string
@@ -577,45 +569,22 @@ components:
         timestamp:
           type: string
           format: date-time
-      required:
-      - code
-      - message
-      - timestamp
       example:
         code: ACCOUNT_NOT_FOUND
         message: Compte inexistant
         timestamp: '2026-12-15T12:00:00Z'
-    CardEncryptionKey:
-      type: object
-      required:
-      - keyId
-      - algorithm
-      - encryption
-      - publicKey
-      - expiresAt
-      properties:
-        keyId:
-          type: string
-        algorithm:
-          type: string
-          enum:
-          - RSA-OAEP-256
-        encryption:
-          type: string
-          enum:
-          - A256GCM
-        publicKey:
-          type: object
-          additionalProperties: true
-          description: JWK public uniquement; la clé privée reste exclusivement chez C.
-        expiresAt:
-          type: string
-          format: date-time
     Authorization:
       type: object
+      required:
+      - transactionId
+      - amount
+      - currency
+      - merchantId
+      - channel
       properties:
         transactionId:
           type: string
+          description: Identifiant original généré par A, sans transformation par B
         bin:
           type: string
           pattern: ^[0-9]{6,8}$
@@ -627,23 +596,25 @@ components:
         encryptedCardData:
           type: string
           writeOnly: true
-          description: JWE client transmis sans altération; C seul peut le déchiffrer.
+          description: JWE client relayé intact; C seul détient la clé privée et peut le déchiffrer.
         encryptionKeyId:
           type: string
-          description: Identifiant de la clé publique utilisée par le client.
+          description: keyId de la clé publique utilisée par le client.
         cardReference:
           type: string
           minLength: 1
           maxLength: 128
-          description: Référence opaque pour un instrument wallet résolu par B.
+          description: Référence opaque fournie par le service de tokenisation B pour un wallet.
         amount:
           type: integer
           format: int64
           minimum: 1
+          description: Montant en centimes (MAD dans l'exemple C)
         currency:
           type: string
           minLength: 3
           maxLength: 3
+          example: MAD
         merchantId:
           type: string
         channel:
@@ -652,12 +623,11 @@ components:
           - ONLINE
           - TERMINAL
           - MOBILE_WALLET
-      required:
-      - transactionId
-      - amount
-      - currency
-      - merchantId
-      - channel
+          description: 'Mapping depuis A: ECOM -> ONLINE, POS_CARD -> TERMINAL,
+
+            QR_WALLET -> MOBILE_WALLET.
+
+            '
       oneOf:
       - required:
         - bin
@@ -667,7 +637,7 @@ components:
       - required:
         - cardReference
       example:
-        transactionId: TX001
+        transactionId: TXN-2026-000001
         bin: '411111'
         last4: '1111'
         encryptionKeyId: ISSUER-KEY-2026-12
@@ -678,6 +648,9 @@ components:
         channel: TERMINAL
     Decision:
       type: object
+      required:
+      - transactionId
+      - status
       properties:
         transactionId:
           type: string
@@ -703,79 +676,105 @@ components:
           - BANK_UNAVAILABLE
           - ISSUER_TIMEOUT
           - MERCHANT_CANCELLATION
-          description: Code de refus commun, état OTP ou raison de reversal.
+          description: Codes de refus communs, état OTP ou raison d'annulation.
         authorizationCode:
           type: string
-      required:
-      - transactionId
-      - status
       example:
-        transactionId: TX001
+        transactionId: TXN-2026-000001
         status: AUTORISEE
         authorizationCode: AUTH001
     Otp:
       type: object
+      required:
+      - otp
       properties:
         otp:
           type: string
-          writeOnly: true
           minLength: 6
           maxLength: 6
+          writeOnly: true
           pattern: ^[0-9]{6}$
-          description: Code OTP à exactement six chiffres; ne jamais stocker ou journaliser.
-          example: '123456'
-      required:
-      - otp
+          description: Exactement six chiffres; ne jamais stocker, journaliser ni tracer la valeur.
+          example: '000000'
     Capture:
       type: object
-      properties:
-        operationId:
-          type: string
-        amount:
-          type: integer
-          format: int64
-          minimum: 1
-        currency:
-          type: string
-          minLength: 3
-          maxLength: 3
       required:
       - operationId
       - amount
       - currency
-    Reversal:
-      type: object
       properties:
         operationId:
           type: string
+          description: Identifiant stable de capture; réutiliser à chaque retry
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Montant en centimes
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: MAD
+      example:
+        operationId: B-CAP-000001
+        amount: 15000
+        currency: MAD
+    Reversal:
+      type: object
+      required:
+      - operationId
+      - reason
+      properties:
+        operationId:
+          type: string
+          description: Identifiant stable d'annulation; réutiliser à chaque retry
         reason:
           type: string
           enum:
           - ISSUER_TIMEOUT
           - MERCHANT_CANCELLATION
-      required:
-      - operationId
-      - reason
+          description: Motif normalisé du reversal.
+      example:
+        operationId: B-REV-000001
+        reason: ISSUER_TIMEOUT
     Refund:
       type: object
-      properties:
-        refundId:
-          type: string
-          description: Identifiant stable de remboursement; B transmet operationId de A sans modification.
-        amount:
-          type: integer
-          format: int64
-          minimum: 1
-        currency:
-          type: string
-          minLength: 3
-          maxLength: 3
       required:
       - refundId
       - amount
       - currency
+      properties:
+        refundId:
+          type: string
+          description: 'Identifiant stable; B transmet operationId fourni par A sans le
+
+            modifier et le réutilise lors des reprises.
+
+            '
+        amount:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Montant en centimes; cumul inférieur ou égal au montant capturé
+        currency:
+          type: string
+          minLength: 3
+          maxLength: 3
+          example: MAD
+      example:
+        refundId: OP-REFUND-001
+        amount: 5000
+        currency: MAD
     Transaction:
       type: object
+      required:
+      - transactionId
+      - amount
+      - currency
+      - status
+      - refundedAmount
+      - createdAt
       properties:
         transactionId:
           type: string
@@ -783,6 +782,7 @@ components:
           type: integer
           format: int64
           minimum: 0
+          description: Montant en centimes
         currency:
           type: string
           minLength: 3
@@ -803,24 +803,25 @@ components:
         createdAt:
           type: string
           format: date-time
+    CompensationEntry:
+      type: object
       required:
+      - operationId
       - transactionId
       - amount
       - currency
-      - status
-      - refundedAmount
-      - createdAt
-    CompensationEntry:
-      type: object
+      - type
       properties:
         operationId:
           type: string
         transactionId:
           type: string
+          description: Identifiant généré par A et transmis sans changement
         amount:
           type: integer
           format: int64
           minimum: 0
+          description: Montant en centimes
         currency:
           type: string
           minLength: 3
@@ -830,31 +831,38 @@ components:
           enum:
           - CAPTURE
           - REFUND
-      required:
-      - operationId
-      - transactionId
-      - amount
-      - currency
-      - type
     CompensationFile:
       type: object
-      properties:
-        fileId:
-          type: string
-        businessDate:
-          type: string
-          format: date
-          description: Date métier ISO 8601 YYYY-MM-DD; fuseau et clôture à convenir avec B.
-        entries:
-          type: array
-          items:
-            $ref: '#/components/schemas/CompensationEntry'
       required:
       - fileId
       - businessDate
       - entries
+      properties:
+        fileId:
+          type: string
+          description: Identifiant stable du fichier pour la déduplication
+        businessDate:
+          type: string
+          format: date
+          description: Date métier YYYY-MM-DD; fuseau et heure de clôture à convenir
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompensationEntry'
+      example:
+        fileId: B-COMP-2026-12-15
+        businessDate: '2026-12-15'
+        entries:
+        - operationId: B-CAP-000001
+          transactionId: TXN-2026-000001
+          amount: 15000
+          currency: MAD
+          type: CAPTURE
     FileReceipt:
       type: object
+      required:
+      - fileId
+      - status
       properties:
         fileId:
           type: string
@@ -864,6 +872,193 @@ components:
           - RECEIVED
           - VALIDATED
           - REJECTED
+      example:
+        fileId: B-COMP-2026-12-15
+        status: RECEIVED
+    CardEncryptionKey:
+      type: object
       required:
-      - fileId
-      - status
+      - keyId
+      - algorithm
+      - encryption
+      - publicKey
+      - expiresAt
+      properties:
+        keyId:
+          type: string
+        algorithm:
+          type: string
+          enum:
+          - RSA-OAEP-256
+        encryption:
+          type: string
+          enum:
+          - A256GCM
+        publicKey:
+          type: object
+          additionalProperties: true
+          description: JWK public de C; aucune clé privée n'est exposée à B.
+        expiresAt:
+          type: string
+          format: date-time
+  parameters:
+    IssuerTransactionId:
+      name: transactionId
+      in: path
+      required: true
+      description: Identifiant généré par l'équipe A et transmis inchangé à C
+      schema:
+        type: string
+        minLength: 1
+      example: TXN-2026-000001
+    IssuerIdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Même clé et même payload lors des reprises; une même clé avec un payload différent est rejetée.
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+    IssuerCorrelationId:
+      name: X-Correlation-ID
+      in: header
+      required: true
+      description: Identifiant de corrélation transmis sans changement par A puis B.
+      schema:
+        type: string
+        minLength: 1
+    IssuerTraceparent:
+      name: traceparent
+      in: header
+      required: false
+      description: Contexte W3C propagé de A vers B et C.
+      schema:
+        type: string
+  responses:
+    IssuerBadRequest:
+      description: Requête invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IssuerUnauthorized:
+      description: Authentification requise ou invalide
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IssuerForbidden:
+      description: Service authentifié mais non autorisé
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IssuerNotFound:
+      description: Transaction ou ressource inexistante
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IssuerConflict:
+      description: Conflit métier ou réutilisation d'identifiant/idempotency avec un contenu différent
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IssuerUnavailable:
+      description: Service C indisponible; appliquer la politique de timeout et reversal
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+x-source-contracts:
+  c-base: cartati-equipe-c-openapi.yaml v0.1.0
+  a: equipe-a-openapi-v1_4_2.yaml v1.4.2-draft
+  b: switch-openapi-v0_2_1.yaml v0.2.1-draft
+  requirements: Cahier_des_charges_CARTATI.pdf, sections 3 à 8
+  c-global: cartati-equipe-c-openapi-v0_2_0.yaml
+x-decisions-a-valider:
+- id: C-AD-01
+  sujet: Chiffrement et clés
+  decision: Enveloppe JWE et paramètres repris de B; valider BIN/last4, représentation des données dans l’enveloppe,
+    distribution et cycle de vie des clés, accès aux données de carte fictives pour les tests.
+- id: C-AD-02
+  sujet: OTP
+  decision: Valider canal simulé, expiration, nombre de tentatives, renvoi, mapping des échecs; retry technique
+    séparé d’une nouvelle saisie.
+- id: C-AD-03
+  sujet: Capture/reversal
+  decision: Capture intégrale automatique pilotée par B après AUTORISEE et callback CAPTURE_RESULT vers A,
+    à approuver. Définir course capture/reversal, timeout capture et restitution tardive sur compte clôturé.
+- id: C-AD-04
+  sujet: Sécurité interservices
+  decision: JWT service, émetteur/audience/permissions et accès réseau à convenir. Refuser JWT utilisateur
+    pour les routes B-C et ledger interne.
+- id: C-AD-06
+  sujet: Date métier et batch
+  decision: Compensation JSON proposée par B; valider journée, cutoff, fuseau, transport HTTP/broker, lecture
+    stable du ledger et relances, résolution des écarts. Choisir Kafka ou RabbitMQ sans double consommation.
+- id: C-AD-07
+  sujet: Timeouts et statuts limites
+  decision: B-C autorisation 5 s, A-B 10 s proposés par les contrats A/B; autres maximums à confirmer (clé,
+    OTP, capture, reversal, remboursement, statut, compensation). Valider statut après reversal anticipé sans
+    transaction complète et codes pour carte inconnue/enveloppe invalide.
+x-state-machine:
+  statuses:
+  - EN_ATTENTE
+  - AUTORISEE
+  - REFUSEE
+  - ANNULEE
+  - CAPTUREE
+  - REMBOURSEE
+  transitions:
+  - from: EN_ATTENTE
+    to:
+    - AUTORISEE
+    - REFUSEE
+    - ANNULEE
+  - from: AUTORISEE
+    to:
+    - CAPTUREE
+    - ANNULEE
+  - from: CAPTUREE
+    to:
+    - CAPTUREE
+    - REMBOURSEE
+    condition: Remboursement partiel = CAPTUREE; total = REMBOURSEE.
+  notes: ANNULEE anticipée possible sans autorisation préexistante; aucune transition depuis un état terminal.
+    C conserve décision historique et état courant séparément. Mapping des cas limites à confirmer avec A/B.
+x-idempotency-policy:
+  scope: Service/acteur authentifié + type opération + ressource/identifiant; unicité en base et résultat persisté
+    atomiquement avec effet financier. Ne jamais stocker les corps bruts, OTP, JWE ou secrets dans l’enregistrement.
+    Empreinte non réversible protégée si nécessaire, avec rétention à valider.
+  sameKeySamePayload: Même résultat initial, aucun nouvel effet ni nouvelle tentative OTP.
+  sameKeyDifferentPayload: HTTP 409 IDEMPOTENCY_CONFLICT; aucune modification financière.
+  distinctIntents: Deux achats différents, même montant/carte, ont des transactionId distincts. Chaque remboursement
+    possède son propre refundId stable.
+x-monetary-rules:
+- Centimes entiers int64 sur le réseau, BigDecimal dans Java, conversion exacte; aucun double. Devise MAD proposée;
+  les longueurs des devises B-C sont conservées.
+- Solde disponible = solde comptable - réservations actives; les fonds et plafonds sont protégés par verrou/version
+  et transaction atomique locale.
+- Réservation à l’autorisation, capture intégrale débite le solde comptable, reversal avant capture libère
+  la réservation et la consommation associée, remboursement crédite la source originale.
+- Calcul des plafonds en périodes métier; consommation tient compte des réservations actives; remboursement
+  et frontière de période à valider.
+x-timeout-proposals:
+  bToCAuthorization: 5s (proposé dans B, sous les 10s A-B); timeout entraîne reversal idempotent par B.
+  aToBAuthorization: 10s (proposé dans A); état inconnu reste EN_ATTENTE.
+  otherCalls: Délais bornés à approuver par A/B/C avant implémentation; aucun retry à nouvelle clé pour une
+    opération incertaine.
+x-implementation-notes:
+- Une base PostgreSQL pour issuer-core-service, une pour reconciliation-service. Aucun accès direct à la base
+  d’un autre service.
+- Exposer Actuator health sur chaque service et configurer le routage et les contrôles Gateway; les API métier
+  ne correspondent pas encore à un serveur implémenté.
+- Journaliser transactionId/correlationId sans données sensibles. Tester les sept refus, doublons concurrentiels,
+  OTP, capture/reversal, remboursements total/partiel, écart des deux côtés, test de contrat bloquant la CI.
+- La capture, les délais, le chiffrement et les autres choix signalés comme propositions ne sont pas des décisions
+  déjà approuvées par l’encadrant.
+
+    
