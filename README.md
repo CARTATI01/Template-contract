@@ -512,5 +512,85 @@ Chaque modification doit passer par :
 
 Le socle technique est partagé entre les trois équipes.
 
+## Déploiement du socle depuis GHCR
 
+Les images Docker du socle sont automatiquement construites et publiées sur GitHub Container Registry (GHCR) par le pipeline CI lors des pushs sur la branche `main`.
+
+### Images disponibles
+
+- `ghcr.io/cartati01/discovery-service:main`
+- `ghcr.io/cartati01/gateway-service:main`
+- `ghcr.io/cartati01/user-service:main`
+
+### Prérequis
+
+- Docker et Docker Compose.
+- Un compte GitHub disposant des droits de lecture sur les packages.
+- Un Personal Access Token (classic) avec la permission `read:packages`.
+
+### Authentification GHCR
+
+```bash
+docker login ghcr.io -u VOTRE_USERNAME
+```
+
+Utiliser le token personnel comme mot de passe. Ne jamais partager ni versionner ce token.
+
+### Configuration
+
+Créer un fichier `.env` à partir de `.env.example` et renseigner les variables nécessaires :
+
+```dotenv
+DB_USERNAME=bankati
+DB_PASSWORD=
+ADMIN_PHONE=
+ADMIN_PASSWORD=
+IMAGE_TAG=main
+```
+
+Les mots de passe doivent être définis localement. Le fichier `.env` ne doit jamais être versionné.
+
+### Téléchargement et démarrage
+
+```bash
+docker compose -f docker-compose.deploy.yml -p cartati-deploy pull
+docker compose -f docker-compose.deploy.yml -p cartati-deploy up -d --no-build
+```
+
+Aucune compilation Maven ni construction locale des images n'est nécessaire.
+
+### Vérification
+
+```bash
+docker compose -f docker-compose.deploy.yml -p cartati-deploy ps
+```
+
+| Service | Adresse locale |
+|---|---|
+| Eureka | http://localhost:8761 |
+| API Gateway | http://localhost:8085 |
+| Gateway Health | http://localhost:8085/actuator/health |
+| PostgreSQL | localhost:5434 |
+| User Service | Accessible via le Gateway |
+
+### Tests de validation réalisés
+
+- Téléchargement des trois images GHCR : réussi.
+- Démarrage des quatre conteneurs : réussi.
+- PostgreSQL : healthy.
+- Gateway Actuator : UP.
+- Enregistrement des microservices dans Eureka : réussi.
+- Authentification via `POST /api/auth/login` : HTTP 200 OK.
+
+### Arrêt de l'environnement
+
+```bash
+docker compose -f docker-compose.deploy.yml -p cartati-deploy stop
+```
+
+Les données PostgreSQL sont conservées dans un volume Docker dédié.
+
+### Perspectives
+
+Cette configuration prépare le futur déploiement automatisé sur l'environnement d'intégration commun. Le pipeline CD et la validation de la réutilisation des workflows par les autres repositories restent à réaliser.
 
