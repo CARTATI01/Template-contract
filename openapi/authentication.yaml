@@ -1,0 +1,413 @@
+openapi: 3.0.3
+info:
+  title: CARTATI User Service API
+  version: 2.0.0
+  description: |
+    User API exposed through the Gateway. Login returns a stateless HS256 JWT
+    directly or an activation challenge (202 Accepted) if the account is pending activation.
+    Access tokens expire after one hour by default. Account lockout and activation states are stored on the users row only.
+servers:
+  - url: http://localhost:8085
+    description: Local Docker Compose Gateway
+tags:
+  - name: Authentication
+  - name: Users
+paths:
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Verify phone number and password; return an access JWT or activation challenge
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Credentials accepted and stateless access token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '202':
+          description: First-time login; activation challenge issued and OTP sent via email
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivationChallengeResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/auth/activation/verify:
+    post:
+      tags: [Authentication]
+      operationId: verifyActivation
+      summary: Verify first-time email activation OTP code and issue JWT access token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ActivationVerificationRequest'
+      responses:
+        '200':
+          description: OTP verified and access token issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+
+  /api/auth/change-password:
+    post:
+      tags: [Authentication]
+      operationId: changePassword
+      summary: Change the current user's password
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List users (ADMIN only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: sort
+          in: query
+          description: "Allowed: createdAt, phoneNumber, firstName, lastName, role, status; followed by asc or desc."
+          schema:
+            type: string
+            default: createdAt,desc
+            example: createdAt,desc
+      responses:
+        '200':
+          description: Page of users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a user with a generated temporary password and pending activation
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          description: User created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedUserResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Phone number or national ID already exists
+
+  /api/users/me:
+    get:
+      tags: [Users]
+      operationId: getCurrentUser
+      summary: Get the authenticated user's profile
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+
+  /api/users/{id}:
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: Get a user by ID (ADMIN or AGENT)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/users/{id}/block:
+    patch:
+      tags: [Users]
+      operationId: blockUser
+      summary: Permanently block a user (ADMIN only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: User blocked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/users/{id}/unblock:
+    patch:
+      tags: [Users]
+      operationId: unblockUser
+      summary: Unblock a user (ADMIN only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: User unblocked
+        '401':
+          $ref: '#/components/responses/AuthenticationFailed'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    ValidationError:
+      description: Invalid request data
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    AuthenticationFailed:
+      description: Invalid credentials or blocked account
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: Authenticated user lacks permission
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    RateLimited:
+      description: Login rate limit reached
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/responses/RateLimited'
+  schemas:
+    Problem:
+      type: object
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+    LoginRequest:
+      type: object
+      required: [phoneNumber, password]
+      properties:
+        phoneNumber:
+          type: string
+          example: '0612345678'
+        password:
+          type: string
+          format: password
+          writeOnly: true
+    TokenResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, passwordChangeRequired]
+      properties:
+        accessToken:
+          type: string
+          description: HS256-signed JWT; default lifetime is 3600 seconds.
+        tokenType:
+          type: string
+          enum: [Bearer]
+        expiresIn:
+          type: integer
+          minimum: 3600
+          maximum: 7200
+          default: 3600
+        passwordChangeRequired:
+          type: boolean
+    ActivationChallengeResponse:
+      type: object
+      required: [challengeId, expiresAt]
+      properties:
+        challengeId:
+          type: string
+          description: Signed JWT activation challenge token valid for 5 minutes.
+        expiresAt:
+          type: string
+          format: date-time
+    ActivationVerificationRequest:
+      type: object
+      required: [challengeId, code]
+      properties:
+        challengeId:
+          type: string
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: '123456'
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          writeOnly: true
+        newPassword:
+          type: string
+          format: password
+          minLength: 10
+          maxLength: 64
+          pattern: '^(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9]).+$'
+          writeOnly: true
+    CreateUserRequest:
+      type: object
+      required: [phoneNumber, firstName, lastName, nationalId, role]
+      properties:
+        phoneNumber:
+          type: string
+          pattern: '^0[5-7][0-9]{8}$'
+        firstName:
+          type: string
+          maxLength: 100
+        lastName:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+          nullable: true
+        nationalId:
+          type: string
+          maxLength: 20
+        role:
+          type: string
+          enum: [ADMIN, AGENT, CLIENT]
+    CreatedUserResponse:
+      type: object
+      properties:
+        user:
+          $ref: '#/components/schemas/UserResponse'
+        temporaryPassword:
+          type: string
+    UserResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        phoneNumber:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          nullable: true
+        role:
+          type: string
+          enum: [ADMIN, AGENT, CLIENT]
+        status:
+          type: string
+          enum: [ACTIVE, BLOCKED, PENDING_ACTIVATION, BLOCKED_PENDING_ACTIVATION, TEMPORARILY_BLOCKED, TEMPORARILY_BLOCKED_PENDING_ACTIVATION]
+        mustChangePassword:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time

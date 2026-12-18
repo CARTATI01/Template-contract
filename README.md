@@ -124,7 +124,7 @@ cp .env.example .env
 
 
 
-Configurer les variables suivantes :
+Configurer les variables suivantes dans `.env` :
 
 
 
@@ -135,14 +135,32 @@ Configurer les variables suivantes :
 | DB\_USERNAME | Utilisateur PostgreSQL |
 
 | DB\_PASSWORD | Mot de passe PostgreSQL |
-
 | ADMIN\_PHONE | Téléphone de l'administrateur initial |
-
 | ADMIN\_PASSWORD | Mot de passe de l'administrateur initial |
+| ADMIN\_EMAIL | E-mail de profil facultatif de l'administrateur |
+| JWT\_SECRET | Secret aléatoire HS256 d'au moins 32 caractères |
+| JWT\_ACCESS\_TOKEN\_SECONDS | Validité du JWT : 3600 à 7200 secondes (défaut 3600) |
 
+Générer un secret sous PowerShell sans l'afficher dans le dépôt :
 
+```powershell
+$bytes = New-Object byte[] 48
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+$rng.GetBytes($bytes)
+$secret = [Convert]::ToBase64String($bytes)
+$rng.Dispose()
+```
 
-Le fichier `.env` ne doit jamais être versionné.
+Copiez la valeur de `$secret` dans `JWT_SECRET` du fichier `.env`; ne la partagez pas.
+Aucune clé RSA, configuration SMTP ou OTP n'est nécessaire.
+
+Pour le Swagger local derrière la Gateway, les origines CORS autorisées sont
+`http://localhost:8085` et `http://127.0.0.1:8085`; ajoutez l'origine de votre
+frontend, par exemple `http://localhost:4200`, dans `CORS_ALLOWED_ORIGINS`.
+L'adresse utilisée pour ouvrir Swagger doit correspondre à une origine autorisée.
+
+En production, configurez `CORS_ALLOWED_ORIGINS` explicitement et stockez `JWT_SECRET`
+dans le gestionnaire de secrets de la plateforme. Le fichier `.env` ne doit jamais être versionné.
 
 
 
@@ -255,6 +273,7 @@ docker compose down
 | User Service | 8081 | Non exposé |
 
 | PostgreSQL | 5432 | 5434 |
+| Redis | 6379 | 6379 |
 
 
 
@@ -271,9 +290,46 @@ Les microservices communiquent via le réseau Docker Compose.
 
 
 Les données PostgreSQL sont conservées dans le volume
-
 Docker `postgres-data`.
 
+\## Authentification et test depuis Swagger
+
+1. Renseigner `.env`, générer `JWT_SECRET` comme décrit plus haut, puis lancer
+   `docker compose up -d --build`. Les services utilisent PostgreSQL (`bankati_users`),
+   Redis; l'API passe par la Gateway sur le port 8085.
+2. Ouvrir Swagger sur http://localhost:8085/swagger-ui.html. Aucun OTP ni serveur SMTP
+   n'est utilisé.
+3. Exécuter `POST /api/auth/login` avec `phoneNumber` et `password`. La réponse `200`
+   contient directement un JWT HS256 (validité par défaut : une heure).
+4. Si `passwordChangeRequired` vaut `true`, coller ce JWT dans **Authorize** et exécuter
+   `POST /api/auth/change-password`, puis refaire login avec le nouveau mot de passe.
+5. Cliquer sur **Authorize** dans Swagger et coller uniquement le JWT (Swagger ajoute
+   le préfixe `Bearer`), puis tester `GET /api/users/me`.
+
+Endpoints à parcourir dans Swagger :
+
+| Endpoint | Corps ou prérequis | Résultat attendu |
+|---|---|---|
+| `POST /api/auth/login` | `phoneNumber`, `password` | `200` et JWT HS256 stateless |
+| `POST /api/auth/change-password` | JWT + `currentPassword`, `newPassword` | `204`; refaire ensuite un login |
+| `GET /api/users/me` | JWT | Profil correspondant au sujet du JWT |
+| `POST /api/users` | JWT ADMIN/AGENT + `phoneNumber`, `firstName`, `lastName`, `nationalId`, `role`; `email` facultatif | Création; l'AGENT ne peut créer qu'un CLIENT |
+| `GET /api/users`, `GET /api/users/{id}` | JWT ADMIN (liste) ou ADMIN/AGENT (détail) | Liste paginée ou détail |
+| `PATCH /api/users/{id}/block`, `/api/users/{id}/unblock` | JWT ADMIN | Blocage permanent ou déblocage; le compteur d'échecs n'est pas réinitialisé par le déblocage |
+
+Après 5 mots de passe incorrects, le compte est bloqué pendant 15 minutes.
+La Gateway limite `POST /api/auth/login` à 10 appels par minute et par IP.
+
+Pour `GET /api/users`, les paramètres sont simples : `page=0`, `size=20` (maximum 100)
+et `sort=createdAt,desc`. Les tris autorisés sont `createdAt`, `phoneNumber`,
+`firstName`, `lastName`, `role` et `status`, suivis de `asc` ou `desc`. Exemple Swagger :
+`page: 0`, `size: 20`, `sort: createdAt,desc`.
+
+Pour connecter PostgreSQL depuis un client local : hôte `localhost`, port `5434`,
+base `bankati_users`, utilisateur et mot de passe de `.env`. La migration Flyway V3
+conserve les utilisateurs, transfère le compteur et la date de blocage vers
+`failed_login_attempts` et `locked_until`, puis supprime les anciennes tables OTP/refresh
+et leurs colonnes devenues inutiles.
 
 
 \## 8. Intégration continue (CI)
@@ -419,6 +475,15 @@ la fusion du workflow dans main.
 \- Protéger la branche main.
 
 \- Soumettre les modifications via Pull Request.
+\- L'authentification utilise un JWT HS256 sans état en base, signé par `JWT_SECRET`
+  et valide une heure par défaut (configurable entre une et deux heures).
+\- Aucun flux/protocole OAuth n'est utilisé : un filtre vérifie directement la signature,
+  l'émetteur et l'expiration des JWT HS256.
+\- Cinq échecs de connexion ou de vérification du mot de passe bloquent le compte
+  pendant 15 minutes. Le Gateway limite aussi les endpoints de connexion à 10 appels
+  par minute et par adresse IP avec Redis.
+\- `X-User-Id` n'est plus une preuve d'identité : toutes les routes protégées exigent
+  un JWT valide.
 
 
 
@@ -511,6 +576,3 @@ Chaque modification doit passer par :
 
 
 Le socle technique est partagé entre les trois équipes.
-
-
-

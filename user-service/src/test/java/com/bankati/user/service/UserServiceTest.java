@@ -37,7 +37,6 @@ class UserServiceTest {
     private PasswordEncoder passwordEncoder;
     @Mock
     private TemporaryPasswordGenerator passwordGenerator;
-
     private UserService userService;
 
     private final AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), Role.ADMIN);
@@ -110,7 +109,8 @@ class UserServiceTest {
 
     @Test
     void blocking_a_user_changes_its_status() {
-        User user = User.create("0655555555", "Sara", "Alaoui", null, "AB123456", Role.CLIENT, "hash", admin.id());
+        User user = User.create("0655555555", "Sara", "Alaoui", "sara@example.test",
+                "AB123456", Role.CLIENT, "hash", admin.id());
         UUID id = UUID.randomUUID();
         when(userRepository.findById(id)).thenReturn(Optional.of(user));
 
@@ -120,6 +120,6 @@ class UserServiceTest {
     }
 
     private static CreateUserRequest request(String phone, Role role) {
-        return new CreateUserRequest(phone, "Youssef", "Bennani", null, "CIN" + phone, role);
+        return new CreateUserRequest(phone, "Youssef", "Bennani", phone + "@example.test", "CIN" + phone, role);
     }
 }

@@ -89,12 +89,22 @@ public class UserService {
 
     @Transactional
     public UserResponse block(UUID id, AuthenticatedUser admin) {
+        admin.requireAnyRole(Role.ADMIN);
         if (id.equals(admin.id())) {
             throw new ForbiddenOperationException("Un administrateur ne peut pas bloquer son propre compte");
         }
         User user = getUser(id);
         user.block();
         log.info("Utilisateur bloqué id={} par={}", id, admin.id());
+        return mapper.toResponse(user);
+    }
+
+    @Transactional
+    public UserResponse unblock(UUID id, AuthenticatedUser admin) {
+        admin.requireAnyRole(Role.ADMIN);
+        User user = getUser(id);
+        user.unblock();
+        log.info("Utilisateur débloqué id={} par={}", id, admin.id());
         return mapper.toResponse(user);
     }
 

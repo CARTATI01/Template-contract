@@ -5,6 +5,6 @@ import org.springframework.http.HttpStatus;
 public class InvalidCredentialsException extends BusinessException {
 
     public InvalidCredentialsException() {
-        super("INVALID_CREDENTIALS", HttpStatus.UNAUTHORIZED, "Identifiants incorrects");
+        super("AUTHENTICATION_FAILED", HttpStatus.UNAUTHORIZED, "Authentification impossible");
     }
 }

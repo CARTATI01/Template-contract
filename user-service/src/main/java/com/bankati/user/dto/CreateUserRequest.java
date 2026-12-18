@@ -26,6 +26,7 @@ public record CreateUserRequest(
         @Size(max = 100)
         String lastName,
 
+        @NotBlank
         @Email
         @Size(max = 150)
         String email,

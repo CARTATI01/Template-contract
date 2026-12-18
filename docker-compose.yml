@@ -15,6 +15,16 @@ services:
       timeout: 5s
       retries: 10
 
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   discovery-service:
     image: cartati/discovery-service:local
     build:
@@ -30,8 +40,12 @@ services:
       - "127.0.0.1:8085:8080"
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka/
+      SPRING_DATA_REDIS_HOST: redis
     depends_on:
-      - discovery-service
+      discovery-service:
+        condition: service_started
+      redis:
+        condition: service_healthy
 
   user-service:
     image: cartati/user-service:local
@@ -39,11 +53,25 @@ services:
       context: ./user-service
     environment:
       EUREKA_URL: http://discovery-service:8761/eureka/
+      EUREKA_INSTANCE_HOSTNAME: user-service
       DB_URL: jdbc:postgresql://postgres:5432/bankati_users
       DB_USERNAME: ${DB_USERNAME:-bankati}
       DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD requis}
       ADMIN_PHONE: ${ADMIN_PHONE:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:?SMTP_USERNAME requis}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?SMTP_PASSWORD requis}
+      SMTP_AUTH: ${SMTP_AUTH:-true}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      SMTP_FROM: ${SMTP_FROM:?SMTP_FROM requis}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200,http://localhost:8085,http://127.0.0.1:8085}
+      API_BASE_URL: ${API_BASE_URL:-http://localhost:8085}
+      JWT_ISSUER: ${JWT_ISSUER:-cartati-user-service}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET requis}
+      JWT_ACCESS_TOKEN_SECONDS: ${JWT_ACCESS_TOKEN_SECONDS:-3600}
     depends_on:
       postgres:
         condition: service_healthy

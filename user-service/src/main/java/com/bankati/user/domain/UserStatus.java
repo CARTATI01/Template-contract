@@ -2,5 +2,9 @@ package com.bankati.user.domain;
 
 public enum UserStatus {
     ACTIVE,
-    BLOCKED
+    BLOCKED,
+    PENDING_ACTIVATION,
+    BLOCKED_PENDING_ACTIVATION,
+    TEMPORARILY_BLOCKED,
+    TEMPORARILY_BLOCKED_PENDING_ACTIVATION
 }

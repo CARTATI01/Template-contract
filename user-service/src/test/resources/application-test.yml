@@ -6,7 +6,8 @@ spring:
   jpa:
     hibernate:
       ddl-auto: create-drop
-
+  flyway:
+    enabled: false
 eureka:
   client:
     enabled: false
@@ -15,3 +16,8 @@ bankati:
   bootstrap:
     admin-phone: ${TEST_ADMIN_PHONE:0600000000}
     admin-password: ${TEST_ADMIN_PASSWORD:Admin-Initial-2026}
+    admin-email: admin@example.test
+  jwt:
+    issuer: test-issuer
+    secret: test-only-jwt-secret-key-at-least-32-bytes-long
+    access-token-seconds: 3600
