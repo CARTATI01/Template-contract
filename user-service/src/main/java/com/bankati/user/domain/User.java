@@ -60,6 +60,12 @@ public class User {
     @Column(name = "must_change_password", nullable = false)
     private boolean mustChangePassword;
 
+    @Column(name = "failed_login_attempts", nullable = false, columnDefinition = "integer default 0")
+    private int failedLoginAttempts;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -86,8 +92,9 @@ public class User {
         user.role = role;
         user.passwordHash = passwordHash;
         user.createdBy = createdBy;
-        user.status = UserStatus.ACTIVE;
+        user.status = UserStatus.PENDING_ACTIVATION;
         user.mustChangePassword = true;
+        user.failedLoginAttempts = 0;
         user.createdAt = Instant.now();
         return user;
     }
@@ -98,11 +105,55 @@ public class User {
     }
 
     public void block() {
-        this.status = UserStatus.BLOCKED;
+        this.status = status == UserStatus.PENDING_ACTIVATION
+                || status == UserStatus.TEMPORARILY_BLOCKED_PENDING_ACTIVATION
+                ? UserStatus.BLOCKED_PENDING_ACTIVATION
+                : UserStatus.BLOCKED;
+        this.lockedUntil = null;
+    }
+
+    public void unblock() {
+        this.status = status == UserStatus.BLOCKED_PENDING_ACTIVATION
+                || status == UserStatus.TEMPORARILY_BLOCKED_PENDING_ACTIVATION
+                ? UserStatus.PENDING_ACTIVATION
+                : UserStatus.ACTIVE;
+        this.lockedUntil = null;
+    }
+
+    public void activate() {
+        this.status = UserStatus.ACTIVE;
+        this.lockedUntil = null;
+        resetFailedLoginAttempts();
+    }
+
+    public void resetFailedLoginAttempts() {
+        this.failedLoginAttempts = 0;
+        this.lockedUntil = null;
+        if (status == UserStatus.TEMPORARILY_BLOCKED) {
+            this.status = UserStatus.ACTIVE;
+        } else if (status == UserStatus.TEMPORARILY_BLOCKED_PENDING_ACTIVATION) {
+            this.status = UserStatus.PENDING_ACTIVATION;
+        }
     }
 
     public boolean isBlocked() {
-        return status == UserStatus.BLOCKED;
+        return isBlockedAt(Instant.now());
+    }
+
+    public boolean isBlockedAt(Instant instant) {
+        return status == UserStatus.BLOCKED
+                || status == UserStatus.BLOCKED_PENDING_ACTIVATION
+                || (status == UserStatus.TEMPORARILY_BLOCKED
+                    || status == UserStatus.TEMPORARILY_BLOCKED_PENDING_ACTIVATION)
+                && (lockedUntil == null || lockedUntil.isAfter(instant));
+    }
+
+    public int getFailedLoginAttempts() {
+        return failedLoginAttempts;
+    }
+
+    public Instant getLockedUntil() {
+        return lockedUntil;
     }
 
     public UUID getId() {
@@ -134,6 +185,16 @@ public class User {
     }
 
     public UserStatus getStatus() {
+        if (status == UserStatus.TEMPORARILY_BLOCKED
+                && lockedUntil != null
+                && !lockedUntil.isAfter(Instant.now())) {
+            return UserStatus.ACTIVE;
+        }
+        if (status == UserStatus.TEMPORARILY_BLOCKED_PENDING_ACTIVATION
+                && lockedUntil != null
+                && !lockedUntil.isAfter(Instant.now())) {
+            return UserStatus.PENDING_ACTIVATION;
+        }
         return status;
     }
 

@@ -27,14 +27,17 @@ public class AdminInitializer implements ApplicationRunner {
     private final PasswordEncoder passwordEncoder;
     private final String adminPhone;
     private final String adminPassword;
+    private final String adminEmail;
 
     public AdminInitializer(UserRepository userRepository, PasswordEncoder passwordEncoder,
                             @Value("${bankati.bootstrap.admin-phone:}") String adminPhone,
-                            @Value("${bankati.bootstrap.admin-password:}") String adminPassword) {
+                            @Value("${bankati.bootstrap.admin-password:}") String adminPassword,
+                            @Value("${bankati.bootstrap.admin-email:}") String adminEmail) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.adminPhone = adminPhone;
         this.adminPassword = adminPassword;
+        this.adminEmail = adminEmail;
     }
 
     @Override
@@ -43,13 +46,14 @@ public class AdminInitializer implements ApplicationRunner {
         if (userRepository.existsByRole(Role.ADMIN)) {
             return;
         }
-        if (adminPhone.isBlank() || adminPassword.isBlank()) {
-            log.warn("Aucun administrateur en base et ADMIN_PHONE / ADMIN_PASSWORD non définis : "
+        if (adminPhone.isBlank() || adminPassword.isBlank() || adminEmail.isBlank()) {
+            log.warn("Aucun administrateur en base et ADMIN_PHONE / ADMIN_PASSWORD / ADMIN_EMAIL non définis : "
                     + "personne ne pourra se connecter.");
             return;
         }
-        User admin = User.create(adminPhone, "Admin", "CardFlow", null, "ADMIN-INIT",
+        User admin = User.create(adminPhone, "Admin", "CardFlow", adminEmail, "ADMIN-INIT",
                 Role.ADMIN, passwordEncoder.encode(adminPassword), null);
+        admin.activate();
         userRepository.save(admin);
         log.info("Administrateur initial créé id={}", admin.getId());
     }
