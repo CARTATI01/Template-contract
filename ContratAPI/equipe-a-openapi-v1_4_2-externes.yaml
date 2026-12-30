@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: CARTATI - Team A API (Merchant and Acquirer) - APIs externes (inter-équipes)
-  version: 1.4.2-draft
+  version: 1.5.0-draft
   description: 'EXTRAIT : uniquement les APIs de communication entre équipes. Les APIs internes ont été retirées.
 
 
@@ -16,37 +16,40 @@ info:
 
     - The browser/terminal client encrypts PAN, CVV and expiry BEFORE sending the payment request to Team A.
 
-    - Team A, Team B and their logs/DBs/APM traces receive only masked metadata (BIN range and last4) plus opaque ciphertext.
+    - Team A, Team B and their logs/DBs/APM traces receive only masked metadata (BIN range and last4) plus opaque
+    ciphertext.
 
     - Only Team C (issuer) owns the corresponding private key and may decrypt cardholder data.
 
     - Team A MUST NOT expose an API schema that accepts PAN/CVV in clear. It MUST NOT decrypt the card envelope.
 
-    - The client obtains the issuer public key through Team A''s public-key proxy endpoint; Team A proxies/caches only the
-    public key from B/C.
+    - The client obtains the issuer public key through Team A''s public-key proxy endpoint; Team A proxies/caches
+    only the public key from B/C.
 
-    - Use a standard authenticated hybrid envelope: JWE Compact Serialization with RSA-OAEP-256 and A256GCM, including keyId.
-    Do not invent custom cryptography.
+    - Use a standard authenticated hybrid envelope: JWE Compact Serialization with RSA-OAEP-256 and A256GCM, including
+    keyId. Do not invent custom cryptography.
 
-    - Never log or persist full PAN, CVV, OTP, cryptograms, encryption payloads, authorization secrets or private keys. Redact
-    request/response bodies and headers in logs, traces, metrics, exceptions and monitoring.
+    - Never log or persist full PAN, CVV, OTP, cryptograms, encryption payloads, authorization secrets or private
+    keys. Redact request/response bodies and headers in logs, traces, metrics, exceptions and monitoring.
 
-    - BIN and last4 are the only card-derived clear metadata permitted in A/B contracts, subject to approval by the instructor
-    and issuer.
+    - BIN and last4 are the only card-derived clear metadata permitted in A/B contracts, subject to approval by
+    the instructor and issuer.
 
 
     GENERAL BUSINESS RULES (cahier des charges, sections 3-8):
 
-    - transactionId is generated once by A and propagated unchanged to B and C; it is the correlation key in logs/traces (never
-    include sensitive values).
+    - transactionId is generated once by A and propagated unchanged to B and C; it is the correlation key in logs/traces
+    (never include sensitive values).
 
     - Amounts are integer minor units in messages; use BigDecimal in Java, never double.
 
     - Dates/timestamps use ISO 8601 UTC.
 
-    - Idempotency: same key + same canonical payload returns the original outcome; same key + different payload returns 409.
+    - Idempotency: same key + same canonical payload returns the original outcome; same key + different payload
+    returns 409.
 
-    - Timeout is never approval. Unknown outcome remains EN_ATTENTE; query status and reconcile before any retry/new payment.
+    - Timeout is never approval. Unknown outcome remains EN_ATTENTE; query status and reconcile before any retry/new
+    payment.
 
     - Allowed statuses and transitions are documented in PaymentStatus and x-state-machine.
 
@@ -54,7 +57,8 @@ info:
 
     - Each outgoing call has a maximum timeout; retries use the same idempotency key and never create a second debit.
 
-    - Merchant ownership is derived from authenticated JWT claims, not trusted from a caller-supplied merchantId alone.
+    - Merchant ownership is derived from authenticated JWT claims, not trusted from a caller-supplied merchantId
+    alone.
 
     - Team C owns card validation, OTP validation, balance/provision locking, authorization and card-product lifecycle.
 
@@ -63,48 +67,47 @@ info:
 
     - Team C owns receipt of the compensation file and reconciliation batch.
 
-    - OpenAPI contracts must be jointly approved by A/B/C and the instructor before implementation; x-to-be-agreed items are
-    proposals, not approved facts.
+    - OpenAPI contracts must be jointly approved by A/B/C and the instructor before implementation; x-to-be-agreed
+    items are proposals, not approved facts.
 
 
     CAPTURE LIFECYCLE:
 
-    - The specification requires CAPTURED transactions for refunds and CAPTURE entries in the interbank compensation file,
-    but it does not define who initiates capture.
+    - Team A sends autoCapture explicitly as true or false with the authorization request; true is the default selected
+    by A.
 
-    - Team A therefore does not invent a capture API or mark a payment CAPTUREE on authorization alone.
+    - When autoCapture=true, B handles automatic capture after authorization and notifies A with CAPTURE_RESULT.
 
-    - A moves AUTORISEE -> CAPTUREE only after an authenticated CAPTURE_RESULT confirmation from B.
+    - When autoCapture=false, B does not capture automatically; a manual capture request is needed. The manual-capture
+    endpoint and request contract are not specified here.
 
-    - Proposed in v1.4.2: B captures automatically right after AUTORISEE (amount = authorized amount) and notifies A with
-    CAPTURE_RESULT; C exposes POST /api/transactions/{transactionId}/capture. B/C/instructor must still approve this before
-    implementation.
-
-    '
+    - A moves AUTORISEE -> CAPTUREE only after an authenticated CAPTURE_RESULT confirmation from B.'
 x-timeouts:
-  switchAuthorization: 10s (proposed; confirm with B). On expiry, keep EN_ATTENTE, query status/callback; never treat timeout
-    as decline or approval.
-  switchOtp: 10s (proposed; confirm with B). On expiry, keep EN_ATTENTE and query status; do not accept/replay OTP automatically.
+  switchAuthorization: 10s (proposed; confirm with B). On expiry, keep EN_ATTENTE, query status/callback; never
+    treat timeout as decline or approval.
+  switchOtp: 10s (proposed; confirm with B). On expiry, keep EN_ATTENTE and query status; do not accept/replay OTP
+    automatically.
   switchOperations: 10s (to confirm with Team B), reversal and refund. On expiry the operation stays PENDING.
-  issuerAuthorizationAtSwitch: 5s (proposed, B to C; must stay below switchAuthorization). On expiry B sends one idempotent
-    reversal with reason ISSUER_TIMEOUT.
+  issuerAuthorizationAtSwitch: 5s (proposed, B to C; must stay below switchAuthorization). On expiry B sends one
+    idempotent reversal with reason ISSUER_TIMEOUT.
   switchStatusQuery: 5s. On expiry the status is left unchanged.
-  switchKeyFetch: 5s. Public key is cached only until expiresAt; on expiry/unavailability, card payment fails closed (do not
-    send clear card data).
+  switchKeyFetch: 5s. Public key is cached only until expiresAt; on expiry/unavailability, card payment fails closed
+    (do not send clear card data).
   internalReportingEvent: 3s. On expiry the event is retried with the same eventId (no duplicate).
   merchantReportingQueries: 5s.
-  clientKeyProxy: 5s. If key retrieval fails or key is expired, reject card submission; never fall back to clear PAN transmission.
-  switchCallbackProcessing: 3s acknowledgement target; callback processing must be idempotent by eventId. If processing cannot
-    complete, return retryable failure so B retries.
-  internalEventDelivery: 3s per delivery attempt; retry with the same eventId or broker message key. Do not create duplicate
-    totals.
+  clientKeyProxy: 5s. If key retrieval fails or key is expired, reject card submission; never fall back to clear
+    PAN transmission.
+  switchCallbackProcessing: 3s acknowledgement target; callback processing must be idempotent by eventId. If processing
+    cannot complete, return retryable failure so B retries.
+  internalEventDelivery: 3s per delivery attempt; retry with the same eventId or broker message key. Do not create
+    duplicate totals.
 x-resilience:
   library: Resilience4j
   timeout: Every outgoing call uses the delays above.
-  retry: Retry only idempotent operations with the exact same Idempotency-Key and payload; max 2 retries only where operation
-    semantics permit. For authorization timeout, query status before any retry; never initiate a new transaction.
-  circuitBreaker: On repeated Switch failures, fail closed with 503 BANK_UNAVAILABLE for new attempts. Existing unknown outcomes
-    remain EN_ATTENTE and are reconciled; never interpreted as approval.
+  retry: Retry only idempotent operations with the exact same Idempotency-Key and payload; max 2 retries only where
+    operation semantics permit. For authorization timeout, query status before any retry; never initiate a new transaction.
+  circuitBreaker: On repeated Switch failures, fail closed with 503 BANK_UNAVAILABLE for new attempts. Existing
+    unknown outcomes remain EN_ATTENTE and are reconciled; never interpreted as approval.
 servers:
 - url: https://acquirer-api.cartati.example
   description: Acquirer Payment Service (Team A)
@@ -116,59 +119,19 @@ tags:
 security:
 - BearerAuth: []
 paths:
-  /switch/v1/authorizations:
-    post:
-      tags:
-      - Switch Integration
-      summary: Send an authorization request to the Switch
-      description: External API implemented by Team B. The Switch routes by BIN to issuer C. It returns AUTORISEE, REFUSEE
-        or EN_ATTENTE. On issuer timeout, B must execute one idempotent automatic reversal as required by the specification;
-        A remains EN_ATTENTE until it receives a definitive, authenticated result. B must handle late issuer responses without
-        causing a second debit. The issuer timeout, reversal timeout, status query and late-response rules require a jointly
-        tested B/C contract.
-      operationId: requestSwitchAuthorization
-      servers:
-      - url: https://switch-api.cartati.example
-      parameters:
-      - $ref: '#/components/parameters/IdempotencyKey'
-      - $ref: '#/components/parameters/CorrelationIdRequired'
-      - $ref: '#/components/parameters/Traceparent'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SwitchAuthorizationRequest'
-      responses:
-        '200':
-          description: Definitive response.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SwitchAuthorizationResult'
-        '202':
-          description: Pending (or OTP required).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SwitchPendingResult'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '409':
-          $ref: '#/components/responses/Conflict'
-        '503':
-          $ref: '#/components/responses/ServiceUnavailable'
   /switch/v1/card-encryption-keys/current:
     get:
       tags:
       - Switch Integration
       summary: Get the issuer public key used to encrypt card data
-      x-to-be-agreed: Team B and C must approve key distribution, JWK format, algorithms, key rotation and availability.
-      description: EXTERNAL B/C contract. Team A fetches the issuer public key and exposes it through /api/v1/card-encryption-keys/current.
-        Client encrypts locally; A never receives PAN/CVV in clear. Issuer C alone holds private key. keyId supports rotation.
-        This endpoint is a proposal requiring B/C approval.
+      description: 'External B/C key-distribution contract. Team B obtains the issuer public key from C at GET /api/card-encryption-keys/current
+        and exposes it to A at this endpoint. Team A exposes it to the client through GET /api/v1/card-encryption-keys/current.
+        Client-side encryption uses JWE Compact Serialization with RSA-OAEP-256 and A256GCM. C exclusively holds
+        the private key. The JWE protected-header kid, response keyId and payment encryptionKeyId must match. JWK
+        RSA key-generation target is 3072 bits; the supplied profile also states 2048 bits as the minimum. Cache
+        for at most 5 minutes and never beyond expiresAt. Proposed normal rotation: 30 days; proposed previous-private-key
+        overlap: 24 hours; revoke immediately on compromise. These rotation and distribution details require joint
+        confirmation.'
       operationId: getCardEncryptionKey
       servers:
       - url: https://switch-api.cartati.example
@@ -182,25 +145,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CardEncryptionKey'
-              example:
-                keyId: ISSUER-KEY-2026-12
-                algorithm: RSA-OAEP-256
-                encryption: A256GCM
-                publicKey:
-                  kty: RSA
-                  n: example-modulus
-                  e: AQAB
-                expiresAt: '2027-01-15T00:00:00Z'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+      x-to-be-agreed: B/C must confirm key distribution, JWK details, algorithms, key rotation, revocation and availability.
   /switch/v1/transactions/{transactionId}:
     get:
       tags:
       - Switch Integration
       summary: Query transaction status from the Switch
-      description: Used to reconcile a transaction left EN_ATTENTE. A pending status stays pending.
+      description: Query the current transaction status to track authorization, capture, cancellation and refund
+        outcomes and reconcile a transaction left EN_ATTENTE. Asynchronous operation results are also delivered
+        to A through the Switch callback. A pending status stays pending.
       operationId: getSwitchTransactionStatus
       servers:
       - url: https://switch-api.cartati.example
@@ -224,7 +181,8 @@ paths:
       tags:
       - Switch Integration
       summary: Relay the OTP to the Switch
-      x-to-be-agreed: B-A relay is included in the Switch v0.2.0-draft; C must approve expiry, attempt limits and resend policy.
+      x-to-be-agreed: B-A relay is included in the Switch v0.2.0-draft; C must approve expiry, attempt limits and
+        resend policy.
       operationId: requestSwitchOtpValidation
       servers:
       - url: https://switch-api.cartati.example
@@ -260,14 +218,17 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-      description: 'A-to-B relay: B forwards the OTP to C for validation. OTP is transient and must never be persisted, logged,
-        traced or echoed. B returns a definitive result or EN_ATTENTE. C owns expiry, attempt limits and resend policy.'
+      description: 'A-to-B relay: B forwards the OTP to C for validation. OTP is transient and must never be persisted,
+        logged, traced or echoed. B returns a definitive result or EN_ATTENTE. C owns expiry, attempt limits and
+        resend policy.'
   /switch/v1/transactions/{transactionId}/reversals:
     post:
       tags:
       - Switch Integration
-      summary: Request a reversal (merchant cancellation)
-      description: EXTERNAL API (Team B). Distinct from the automatic timeout reversal. Must be idempotent.
+      summary: Request a Void (reversal) of an authorized transaction
+      description: External API implemented by Team B. This is the existing reversal operation used for the merchant-requested
+        Void of an authorized reservation. It is distinct from the automatic timeout reversal performed by B. Must
+        be idempotent.
       operationId: requestSwitchReversal
       servers:
       - url: https://switch-api.cartati.example
@@ -349,11 +310,11 @@ paths:
       tags:
       - Switch Callbacks
       summary: Receive an asynchronous notification from the Switch
-      description: 'Asynchronous events from B. Supported events: AUTHORIZATION_RESULT, REVERSAL_RESULT, REFUND_RESULT and
-        CAPTURE_RESULT. CAPTURE_RESULT is required if B/C approve the proposed capture lifecycle. Authenticate signature and
-        timestamp, reject replay, deduplicate eventId, validate transactionId and legal state transition, update transaction
-        atomically, publish reporting event, acknowledge. Callbacks never create a new payment. Never include PAN, CVV, OTP,
-        cryptograms or encrypted card payload in callbacks.'
+      description: 'Asynchronous events from B. Supported events: AUTHORIZATION_RESULT, REVERSAL_RESULT, REFUND_RESULT
+        and CAPTURE_RESULT. CAPTURE_RESULT is required if B/C approve the proposed capture lifecycle. Authenticate
+        signature and timestamp, reject replay, deduplicate eventId, validate transactionId and legal state transition,
+        update transaction atomically, publish reporting event, acknowledge. Callbacks never create a new payment.
+        Never include PAN, CVV, OTP, cryptograms or encrypted card payload in callbacks.'
       operationId: receiveSwitchCallback
       security:
       - SwitchHmac: []
@@ -417,8 +378,87 @@ paths:
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalServerError'
-      x-capture-contract: 'Proposed: B notifies A after capture outcome. Capture ownership, trigger, amount and issuer-side
-        clearing semantics require explicit B/C/instructor approval.'
+      x-capture-contract: 'Proposed: B notifies A after capture outcome. Capture ownership, trigger, amount and
+        issuer-side clearing semantics require explicit B/C/instructor approval.'
+  /api/authorizations:
+    post:
+      tags:
+      - Switch Integration
+      summary: Send an authorization request to the Switch
+      description: External API implemented by Team B. Team A sends the BIN 95040001 (8 digits) and the effective
+        autoCapture boolean. Team B detects the BIN and routes the request to issuer C. The three simulated card
+        products CLASSIC, PREPAID and VIRTUAL share this BIN; the instrument remains CARD and issuer C determines
+        the actual card product. The client encrypts PAN, CVV and expiry before sending the payment request to Team
+        A. A and B only receive BIN, last4 and opaque JWE ciphertext. The Switch relays the JWE unchanged; only
+        C decrypts it. When autoCapture is true, B handles automatic capture after authorization according to the
+        agreed B/C flow. When autoCapture is false, B does not automatically capture; a manual capture request is
+        needed, but its API route and request contract are not specified in this document. On issuer timeout, B
+        must execute one idempotent automatic reversal as required by the specification; A remains EN_ATTENTE until
+        it receives a definitive, authenticated result. B must handle late issuer responses without causing a second
+        debit.
+      operationId: requestSwitchAuthorization
+      servers:
+      - url: http://gateway-service:8080
+        description: Gateway target proposed for the shared Docker network; subject to validation with the base
+          project.
+      parameters:
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/CorrelationIdRequired'
+      - $ref: '#/components/parameters/Traceparent'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchAuthorizationRequest'
+      responses:
+        '200':
+          description: Definitive response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchAuthorizationResult'
+        '202':
+          description: Pending (or OTP required).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SwitchPendingResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/card-encryption-keys/current:
+    get:
+      tags:
+      - Switch Integration
+      summary: Expose the current issuer public key to the client through Team A
+      description: Team A proxies/caches the public key obtained through Team B at GET /switch/v1/card-encryption-keys/current;
+        Team B obtains the issuer key from Team C at GET /api/card-encryption-keys/current. The client uses this
+        key to encrypt PAN, CVV and expiry locally before submitting a payment. The JWE protected-header kid, this
+        response keyId and the payment encryptionKeyId must identify the same key. Public-key cache is at most 5
+        minutes and never beyond expiresAt. Normal key rotation is proposed every 30 days; the previous private
+        key is proposed to remain available for 24 hours for in-flight transactions. A compromised key is revoked
+        immediately. Rotation and inter-service details remain subject to joint confirmation.
+      operationId: getClientCardEncryptionKey
+      parameters:
+      - $ref: '#/components/parameters/CorrelationIdRequired'
+      - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Current issuer public key.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardEncryptionKey'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     BearerAuth:
@@ -431,8 +471,8 @@ components:
       in: header
       name: X-Switch-Signature
       description: 'Required for Switch callbacks, proposed HMAC-SHA-256 over a documented canonical request representation.
-        Must be jointly specified with B: canonicalization, timestamp, replay window, key id, secret provisioning and rotation.
-        Do not accept unsigned callbacks in production.'
+        Must be jointly specified with B: canonicalization, timestamp, replay window, key id, secret provisioning
+        and rotation. Do not accept unsigned callbacks in production.'
   parameters:
     TransactionId:
       name: transactionId
@@ -446,7 +486,8 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: Same key and same payload returns the original result. Same key and different payload returns 409.
+      description: Same key and same payload returns the original result. Same key and different payload returns
+        409.
       schema:
         type: string
         minLength: 16
@@ -471,8 +512,8 @@ components:
       name: X-Switch-Timestamp
       in: header
       required: true
-      description: Timestamp used for callback signature freshness/replay checks. Format and allowed clock skew must be agreed
-        with Team B.
+      description: Timestamp used for callback signature freshness/replay checks. Format and allowed clock skew
+        must be agreed with Team B.
       schema:
         type: string
         format: date-time
@@ -553,8 +594,8 @@ components:
       - QR_WALLET
     DeclineCode:
       type: string
-      description: Normalized common business decline codes required by section 5. Teams B/C must map their internal reason
-        codes to these values.
+      description: Normalized common business decline codes required by section 5. Teams B/C must map their internal
+        reason codes to these values.
       enum:
       - INSUFFICIENT_FUNDS
       - CARD_BLOCKED
@@ -580,9 +621,10 @@ components:
         cryptogram:
           type: string
           writeOnly: true
-          description: Single-use cryptogram; write-only, never persisted or logged; replay protection is enforced by B/C.
-      description: Wallet token and single-use cryptogram only. The real PAN must never be stored on the phone or exposed
-        to A/B.
+          description: Single-use cryptogram; write-only, never persisted or logged; replay protection is enforced
+            by B/C.
+      description: Wallet token and single-use cryptogram only. The real PAN must never be stored on the phone or
+        exposed to A/B.
     OtpRequest:
       type: object
       required:
@@ -604,6 +646,7 @@ components:
       - amount
       - currency
       - instrument
+      - autoCapture
       properties:
         transactionId:
           type: string
@@ -619,8 +662,17 @@ components:
           minimum: 1
         currency:
           type: string
+          enum:
+          - MAD
+          description: Currency for this simulation.
         instrument:
           $ref: '#/components/schemas/SwitchPaymentInstrument'
+        autoCapture:
+          type: boolean
+          default: true
+          description: Effective capture mode selected by Team A and explicitly sent to Team B. Team A defaults
+            to true; true asks B to handle automatic capture after authorization, false means no automatic capture
+            and requires a manual capture request.
     SwitchPaymentInstrument:
       oneOf:
       - $ref: '#/components/schemas/SwitchCardInstrument'
@@ -632,7 +684,9 @@ components:
           WALLET: '#/components/schemas/WalletInstrument'
     SwitchCardInstrument:
       type: object
-      description: Card data as seen by the Switch. The full PAN and the CVV are never present in clear.
+      description: Card data as seen by A/B. Full PAN, CVV and expiry are never present in clear. The three simulated
+        products CLASSIC, PREPAID and VIRTUAL share BIN 95040001; the instrument type remains CARD and C determines
+        the actual card product.
       required:
       - type
       - bin
@@ -646,19 +700,27 @@ components:
           - CARD
         bin:
           type: string
-          pattern: ^[0-9]{6,8}$
-          description: First 6-8 digits only, permitted routing metadata; never a full PAN.
+          pattern: ^[0-9]{8}$
+          example: '95040001'
+          description: 'Eight-digit BIN routing metadata. Simulation BIN: 95040001. Team B detects this BIN and
+            routes to issuer C.'
         last4:
           type: string
           pattern: ^[0-9]{4}$
-          description: Last four digits only; optional display metadata, never a full PAN.
+          description: Last four PAN digits only.
         encryptedCardData:
           type: string
           writeOnly: true
-          description: Opaque client-generated JWE. Switch relays unchanged to issuer; must not decrypt, persist or log.
+          description: 'Opaque client-generated JWE Compact Serialization with exactly five segments: ProtectedHeader.EncryptedKey.IV.Ciphertext.AuthTag.
+            alg=RSA-OAEP-256; enc=A256GCM; protected-header kid must equal encryptionKeyId. Plaintext UTF-8 JSON
+            contains pan (16 ASCII digits, Luhn-valid), cvv (3 ASCII digits as a string, preserving leading zeros),
+            expiryMonth (integer 1-12), and expiryYear (integer, four-digit year from 1000 to 9999). A and B must relay the JWE unchanged and
+            must never decrypt, persist or log it; only C decrypts.'
         encryptionKeyId:
           type: string
-          description: keyId of the public key used (see getCardEncryptionKey).
+          format: uuid
+          description: UUID key identifier; must equal the keyId in the public-key response and the protected JWE
+            header kid.
     CardEncryptionKey:
       type: object
       required:
@@ -670,6 +732,9 @@ components:
       properties:
         keyId:
           type: string
+          format: uuid
+          description: Unique UUID for this key; the same identifier is used as the JWE protected-header kid and
+            payment encryptionKeyId.
         algorithm:
           type: string
           enum:
@@ -680,8 +745,24 @@ components:
           - A256GCM
         publicKey:
           type: object
+          required:
+          - kty
+          - n
+          - e
+          properties:
+            kty:
+              type: string
+              enum:
+              - RSA
+            n:
+              type: string
+              description: RSA modulus encoded as Base64URL without padding.
+            e:
+              type: string
+              description: RSA public exponent encoded as Base64URL without padding.
           additionalProperties: true
-          description: Public key in JWK format.
+          description: 'RSA public JWK. Proposed key-generation target: 3072 bits; the supplied profile specifies
+            2048 bits as minimum.'
         expiresAt:
           type: string
           format: date-time
@@ -785,6 +866,8 @@ components:
           minimum: 1
         currency:
           type: string
+          enum:
+          - MAD
         reason:
           type: string
           maxLength: 255
@@ -900,7 +983,9 @@ components:
           nullable: true
     CaptureCallbackResult:
       type: object
-      description: Proposed callback payload; activate only after Team B confirms automatic capture and its result contract.
+      description: Capture result notification. For autoCapture=true, B sends this callback after the automatic
+        capture result. For autoCapture=false, it reports a manual capture result after the agreed manual-capture
+        flow. The manual-capture endpoint and request contract are not defined in this document.
       required:
       - status
       properties:
@@ -914,8 +999,8 @@ components:
           minimum: 1
         currency:
           type: string
-          minLength: 3
-          maxLength: 3
+          enum:
+          - MAD
         captureReference:
           type: string
           nullable: true
@@ -989,7 +1074,8 @@ x-state-machine:
   - REMBOURSEE
   unknownOutcome: Remain EN_ATTENTE; query status/callback; do not create a new transaction or assume approval.
 x-sensitive-data-policy:
-  cleartextCardData: PAN, CVV and expiry must be encrypted in the client before reaching Team A. Only Team C may decrypt.
+  cleartextCardData: PAN, CVV and expiry must be encrypted in the client before reaching Team A. Only Team C may
+    decrypt.
   permittedCardMetadata:
   - BIN (first 6-8 digits)
   - last4
@@ -1012,14 +1098,15 @@ x-sensitive-data-policy:
   - metrics labels
   - audit events
   - database snapshots
-  handling: Use TLS in transit, in-memory processing only for OTP, no request-body logging, no sensitive values in URLs, headers,
-    events or error messages.
-  important: Do not claim PCI compliance solely from this design; confirm applicable security requirements with the instructor.
+  handling: Use TLS in transit, in-memory processing only for OTP, no request-body logging, no sensitive values
+    in URLs, headers, events or error messages.
+  important: Do not claim PCI compliance solely from this design; confirm applicable security requirements with
+    the instructor.
 x-architecture-decisions-required:
 - id: AD-01
   topic: Client-side card encryption
-  decision: Approve browser/terminal encryption using issuer public key and JWE RSA-OAEP-256 + A256GCM; confirm BIN/last4
-    disclosure.
+  decision: Approve browser/terminal encryption using issuer public key and JWE RSA-OAEP-256 + A256GCM; confirm
+    BIN/last4 disclosure.
 - id: AD-02
   topic: Key distribution
   decision: B/C approve public-key endpoint, JWK fields, keyId, validity, rotation, revocation and outage behavior.
@@ -1032,51 +1119,56 @@ x-architecture-decisions-required:
     to compensation file.
 - id: AD-05
   topic: Callback authentication
-  decision: Agree HMAC algorithm, canonical bytes, signature header, timestamp tolerance, replay window, secret provisioning
-    and rotation.
+  decision: Agree HMAC algorithm, canonical bytes, signature header, timestamp tolerance, replay window, secret
+    provisioning and rotation.
 - id: AD-06
   topic: Decline codes
   decision: All teams map internal issuer/switch codes to the seven common business decline codes.
 - id: AD-07
   topic: Timeout/reversal
-  decision: B defines issuer timeout, automatic reversal idempotency, late authorization handling and status query behavior.
+  decision: B defines issuer timeout, automatic reversal idempotency, late authorization handling and status query
+    behavior.
 - id: AD-08
   topic: Daily statement
-  decision: Agree business-day timezone, cutoff, net formula, treatment of refunds/cancellations/fees and capture basis.
+  decision: Agree business-day timezone, cutoff, net formula, treatment of refunds/cancellations/fees and capture
+    basis.
 - id: AD-09
   topic: Messaging
-  decision: Select Kafka OR RabbitMQ for asynchronous events/compensation; HTTP internal event endpoint is fallback only,
-    not a second parallel path.
+  decision: Select Kafka OR RabbitMQ for asynchronous events/compensation; HTTP internal event endpoint is fallback
+    only, not a second parallel path.
 - id: AD-10
   topic: Reconciliation ownership
   decision: B produces interbank compensation file; C consumes it and reconciles. A exposes transaction references/status
     needed for investigation.
 - id: AD-11
   topic: Anti-fraud context
-  decision: B defines the source and trusted format for transaction country, merchant country and velocity counters; do not
-    infer country from untrusted client input.
+  decision: B defines the source and trusted format for transaction country, merchant country and velocity counters;
+    do not infer country from untrusted client input.
 x-team-a-delivery-checklist:
-- Angular 17+ shop and simulated POS; card fields encrypt client-side before API submission; QR wallet path uses token + single-use
-  cryptogram.
-- Spring Boot 3 services, Spring Security JWT, merchant ownership checks based on authenticated claims; never trust X-User-Id
-  or caller merchantId as identity.
+- Angular 17+ shop and simulated POS; card fields encrypt client-side before API submission; QR wallet path uses
+  token + single-use cryptogram.
+- Spring Boot 3 services, Spring Security JWT, merchant ownership checks based on authenticated claims; never trust
+  X-User-Id or caller merchantId as identity.
 - PostgreSQL per service; transaction/idempotency/operation updates use database constraints and transaction boundaries.
-- Resilience4j timeout/retry/circuit breaker; retries preserve Idempotency-Key; no retry creates a second financial operation.
+- Resilience4j timeout/retry/circuit breaker; retries preserve Idempotency-Key; no retry creates a second financial
+  operation.
 - OpenAPI 3 contract tests against jointly approved B/C contracts; CI fails on incompatible contract change.
-- JUnit 5, Mockito, Testcontainers; integration tests for all seven declines, timeout/reversal, duplicate request, partial/full
-  refund, missing-side reconciliation and concurrent balance/provision scenarios (C-owned).
-- Dockerized Spring Boot services, GitHub Actions build/test/contract-test/image publish/deploy to shared cloud integration
-  environment.
-- Actuator health, Micrometer, Prometheus/Grafana and Zipkin/Jaeger; trace by transactionId/correlationId without sensitive
-  payloads.
+- JUnit 5, Mockito, Testcontainers; integration tests for all seven declines, timeout/reversal, duplicate request,
+  partial/full refund, missing-side reconciliation and concurrent balance/provision scenarios (C-owned).
+- Dockerized Spring Boot services, GitHub Actions build/test/contract-test/image publish/deploy to shared cloud
+  integration environment.
+- Actuator health, Micrometer, Prometheus/Grafana and Zipkin/Jaeger; trace by transactionId/correlationId without
+  sensitive payloads.
 - Secrets only in environment variables/GitHub Secrets; never commit keys, HMAC secrets or credentials.
-- Jira ticket/branch/commit/PR linkage; code review; Definition of Done includes green tests, approved contract and deployment
-  to shared environment.
+- Jira ticket/branch/commit/PR linkage; code review; Definition of Done includes green tests, approved contract
+  and deployment to shared environment.
 x-idempotency-policy:
-  scope: Persist idempotency key, canonical request hash, transactionId and outcome/reference; do not persist raw request
-    bodies or encryptedCardData.
+  scope: Persist idempotency key, canonical request hash, transactionId and outcome/reference; do not persist raw
+    request bodies or encryptedCardData.
   sameKeySamePayload: Return the original transaction/operation result without repeating the financial action.
   sameKeyDifferentPayload: Return 409 IDEMPOTENCY_CONFLICT.
-  authorizationTimeout: Keep EN_ATTENTE; query Switch status and await callback. Do not issue a new transaction or blindly
-    retry with a new key.
+  authorizationTimeout: Keep EN_ATTENTE; query Switch status and await callback. Do not issue a new transaction
+    or blindly retry with a new key.
   operationTimeout: Keep operation PENDING and reconcile by operationId before retry.
+
+    
