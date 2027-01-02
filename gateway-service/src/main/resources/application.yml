@@ -4,29 +4,49 @@ server:
 spring:
   application:
     name: gateway-service
+
   data:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+
   cloud:
     gateway:
       routes:
+        # User Service
         - id: user-service-swagger-ui
           uri: lb://user-service
           predicates:
             - Path=/swagger-ui.html,/swagger-ui/**
+
         - id: user-service-openapi
           uri: lb://user-service
           predicates:
             - Path=/v3/api-docs,/v3/api-docs/**
+
         - id: user-service-auth
           uri: lb://user-service
           predicates:
             - Path=/api/auth/**
+
         - id: user-service-users
           uri: lb://user-service
           predicates:
             - Path=/api/users/**
+
+        # Issuer Core Service
+        - id: issuer-client-transactions
+          uri: lb://issuer-core-service
+          predicates:
+            - Path=/api/transactions/me
+            - Method=GET
+
+        # Reconciliation Service
+        # Route proposee, a confirmer avant deploiement
+        - id: reconciliation-service
+          uri: lb://reconciliation-service
+          predicates:
+            - Path=/api/reconciliation/**
 
 eureka:
   client:
